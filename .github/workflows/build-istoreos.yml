@@ -1,4 +1,4 @@
-name: Build iStoreOS for JDCloud RE-SP-01B
+name: Build iStoreOS for JDCloud RE-CP-02
 
 on:
   # 手动触发
@@ -30,9 +30,9 @@ env:
   TARGET: ramips
   SUBTARGET: mt7621
   # 设备名称
-  DEVICE: jdcloud_re-sp-01b
+  DEVICE: jdcloud_re-cp-02
   # 编译配置文件
-  CONFIG_FILE: config/jdcloud-re-sp-01b.config
+  CONFIG_FILE: config/jdcloud-re-cp-02.config
   # 仓库地址
   REPO_URL: https://github.com/istoreos/istoreos.git
 
@@ -111,7 +111,7 @@ jobs:
             ${{ github.workspace }}/istoreos/build_dir
             ${{ github.workspace }}/istoreos/dl
             ${{ github.workspace }}/istoreos/.ccache
-          key: toolchain-istoreos-${{ env.ISTOREOS_BRANCH }}-${{ env.TARGET }}-${{ env.SUBTARGET }}-${{ hashFiles('config/jdcloud-re-sp-01b.config') }}
+          key: toolchain-istoreos-${{ env.ISTOREOS_BRANCH }}-${{ env.TARGET }}-${{ env.SUBTARGET }}-${{ hashFiles('config/jdcloud-re-cp-02.config') }}
           restore-keys: |
             toolchain-istoreos-${{ env.ISTOREOS_BRANCH }}-${{ env.TARGET }}-${{ env.SUBTARGET }}-
 
@@ -126,7 +126,7 @@ jobs:
         working-directory: ${{ github.workspace }}/istoreos
         run: |
           # 复制自定义配置文件
-          cp $GITHUB_WORKSPACE/config/jdcloud-re-sp-01b.config .config
+          cp $GITHUB_WORKSPACE/config/jdcloud-re-cp-02.config .config
 
           # 更新 feeds
           echo "更新 feeds..."
@@ -151,41 +151,31 @@ jobs:
           chmod +x diy-part2.sh
           bash diy-part2.sh
 
-          # ===== 验证 DTS 和设备定义已写入 =====
+          # ===== 验证 DTS/设备定义 (上游自带) 与 02_network 注入 =====
           echo "===== 验证 DTS 和设备支持 ====="
-          if [ -f target/linux/ramips/dts/mt7621_jdcloud_re-sp-01b.dts ]; then
-            echo "[OK] DTS 文件已写入"
-            head -5 target/linux/ramips/dts/mt7621_jdcloud_re-sp-01b.dts
+          if [ -f target/linux/ramips/dts/mt7621_jdcloud_re-cp-02.dts ]; then
+            echo "[OK] DTS 文件存在 (上游 istoreos-24.10 自带)"
+            head -5 target/linux/ramips/dts/mt7621_jdcloud_re-cp-02.dts
           else
-            echo "[FAIL] DTS 文件未写入！"
+            echo "[FAIL] DTS 文件缺失！"
           fi
-          if grep -q "jdcloud_re-sp-01b" target/linux/ramips/image/mt7621.mk; then
+          if grep -q "jdcloud_re-cp-02" target/linux/ramips/image/mt7621.mk; then
             echo "[OK] mt7621.mk 已包含设备定义"
-            grep "jdcloud_re-sp-01b" target/linux/ramips/image/mt7621.mk
+            grep -A6 "define Device/jdcloud_re-cp-02" target/linux/ramips/image/mt7621.mk || true
           else
             echo "[FAIL] mt7621.mk 未包含设备定义！"
           fi
-          if grep -q 'ucidef_set_interface_lan "lan1 lan2 wan"' target/linux/ramips/mt7621/base-files/etc/board.d/02_network \
-             && grep -q "jdcloud,re-sp-01b" target/linux/ramips/mt7621/base-files/etc/board.d/02_network; then
-            echo "[OK] 02_network 已注入全部网口为 LAN"
+          if grep -q "jdcloud,re-cp-02" target/linux/ramips/mt7621/base-files/etc/board.d/02_network \
+             && grep -q 'ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"' target/linux/ramips/mt7621/base-files/etc/board.d/02_network; then
+            echo "[OK] 02_network 已注入 (lan1 lan2 lan3 + wan)"
           else
             echo "[FAIL] 02_network 未正确注入！"
             grep -n "jdcloud" target/linux/ramips/mt7621/base-files/etc/board.d/02_network || true
           fi
-          if [ -x package/base-files/files/etc/init.d/force-lan ]; then
-            echo "[OK] force-lan 开机脚本已写入"
+          if [ -f package/base-files/files/etc/uci-defaults/99-jdcloud-defaults ]; then
+            echo "[OK] uci-defaults 首次启动脚本已写入"
           else
-            echo "[FAIL] force-lan 开机脚本缺失"
-          fi
-          if [ -L package/base-files/files/etc/rc.d/S99force-lan ]; then
-            echo "[OK] rc.d S99force-lan 开机链接已写入"
-          else
-            echo "[FAIL] rc.d S99force-lan 开机链接缺失"
-          fi
-          if [ -f package/base-files/files/etc/hotplug.d/net/99-jdcloud-lan ]; then
-            echo "[OK] hotplug 网口兜底脚本已写入"
-          else
-            echo "[FAIL] hotplug 网口兜底脚本缺失"
+            echo "[FAIL] uci-defaults 缺失"
           fi
 
           # 扩展配置 (确保所有依赖被选中)
@@ -289,10 +279,10 @@ jobs:
             FIRMWARE_SIZE=$(stat -c%s "$SYSUPGRADE_FILE" 2>/dev/null || echo 0)
             FIRMWARE_SIZE_MB=$((FIRMWARE_SIZE / 1024 / 1024))
             echo "sysupgrade 固件体积: ${FIRMWARE_SIZE_MB}MB (${FIRMWARE_SIZE} bytes)"
-            if [ "$FIRMWARE_SIZE_MB" -gt 22 ]; then
-              echo "警告: 固件体积 ${FIRMWARE_SIZE_MB}MB 超过 22MB 限制!"
+            if [ "$FIRMWARE_SIZE_MB" -gt 15 ]; then
+              echo "警告: 固件体积 ${FIRMWARE_SIZE_MB}MB 超过 15MB (16MB flash, firmware 分区约 15.6MB)!"
             else
-              echo "固件体积 ${FIRMWARE_SIZE_MB}MB 在 22MB 限制内"
+              echo "固件体积 ${FIRMWARE_SIZE_MB}MB 在 15.6MB firmware 分区内"
             fi
           fi
 
@@ -332,8 +322,8 @@ jobs:
 
           # 验证固件是为正确设备生成的
           echo "===== 固件设备验证 ====="
-          if ls $GITHUB_WORKSPACE/output/firmware/*jdcloud*re-sp-01b* 1>/dev/null 2>&1; then
-            echo "[OK] 固件是为 jdcloud_re-sp-01B 生成的"
+          if ls $GITHUB_WORKSPACE/output/firmware/*jdcloud*re-cp-02* 1>/dev/null 2>&1; then
+            echo "[OK] 固件是为 jdcloud_re-cp-02 (鲁班) 生成的"
           elif ls $GITHUB_WORKSPACE/output/firmware/*jdcloud* 1>/dev/null 2>&1; then
             echo "[WARN] 固件包含 jdcloud 但不是 re-sp-01b"
           else
@@ -348,7 +338,7 @@ jobs:
             echo ""
             echo "| 项目 | 值 |"
             echo "|------|------|"
-            echo "| 设备型号 | JDCloud RE-SP-01B |"
+            echo "| 设备型号 | JDCloud RE-CP-02 (鲁班) |"
             echo "| 目标平台 | ramips/mt7621 |"
             echo "| 源码分支 | $ISTOREOS_BRANCH |"
             echo "| 编译时间 | $(date '+%Y-%m-%d %H:%M:%S') |"
@@ -364,7 +354,7 @@ jobs:
       - name: Upload Firmware Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: istoreos-jdcloud-re-sp-01b-firmware
+          name: istoreos-jdcloud-re-cp-02-firmware
           path: |
             ${{ github.workspace }}/output/firmware/
             ${{ github.workspace }}/output/firmware-info.md
@@ -391,13 +381,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "固件-latest"
-          name: "iStoreOS 京东云 RE-SP-01B 固件 ${{ github.run_number }}"
+          name: "iStoreOS 京东云 RE-CP-02 固件 ${{ github.run_number }}"
           body: |
             ## 固件信息
 
             | 项目 | 值 |
             |------|------|
-            | 设备型号 | JDCloud RE-SP-01B |
+            | 设备型号 | JDCloud RE-CP-02 (鲁班) |
             | 目标平台 | ramips/mt7621 |
             | 源码分支 | istoreos-24.10 |
             | 编译编号 | ${{ github.run_number }} |
@@ -411,12 +401,14 @@ jobs:
             - OpenAppFilter 应用过滤（DPI 家长控制）
 
             ### 默认配置
-            - LAN IP: 192.168.12.1
+            - 网络: 标准 WAN+LAN（1 口 WAN=DHCP/PPPoE，3 口 LAN 桥接）
+            - LAN IP: 192.168.100.1
             - root 密码: 无（首次登录自行设置）
 
             ### 刷机说明
-            - 通过 Breed 刷入 `istoreos-ramips-mt7621-jdcloud_re-sp-01b-squashfs-sysupgrade.bin`
-            - 接 LAN 口，浏览器访问 192.168.12.1
+            - 先刷第三方 U-Boot（mtd0），再断电 → 按住 JOY 键上电 8 秒松开
+            - 浏览器访问 `http://192.168.68.1/` 上传 `istoreos-ramips-mt7621-jdcloud_re-cp-02-squashfs-sysupgrade.bin`
+            - 完成后断电重启，访问 192.168.100.1
           files: |
             ${{ github.workspace }}/output/firmware/*.bin
             ${{ github.workspace }}/output/firmware/*.manifest
