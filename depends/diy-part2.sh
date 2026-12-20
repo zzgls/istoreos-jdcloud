@@ -1,29 +1,29 @@
 #!/bin/bash
 #================================================================
-# DIY Part 2 - 鍦?make defconfig 涔嬪墠鎵ц
-# 鐩爣璁惧: JDCloud RE-CP-02 (浜笢浜戞棤绾垮疂 椴佺彮)
+# DIY Part 2 - 在 make defconfig 之前执行
+# 目标设备: JDCloud RE-CP-02 (京东云无线宝 鲁班)
 #
-# 涓婃父 istoreos-24.10 宸茶嚜甯︼紙鏃犻渶鍐欏叆锛?
+# 上游 istoreos-24.10 已自带（无需写入）:
 #   - target/linux/ramips/dts/mt7621_jdcloud_re-cp-02.dts
-#     (gmac1=wan 鐙珛PHY, switch lan1-3; Factory 鍒嗗尯 nvmem 鑷姩璇?MAC/鏍″噯)
-#   - mt7621.mk 鐨?Device/jdcloud_re-cp-02
+#     (gmac1=wan 独立PHY, switch lan1-3; Factory 分区 nvmem 自动读 MAC/校准)
+#   - mt7621.mk 的 Device/jdcloud_re-cp-02
 #     (IMAGE_SIZE 16000k; DEVICE_PACKAGES: kmod-mt7915-firmware kmod-mmc-mtk)
 #
-# 鏈剼鏈ˉ鍏?
-#   1. 02_network 缃戝彛瀹氫箟 (鏍囧噯 WAN+LAN: lan1 lan2 lan3 + wan)
-#   2. 榛樿 LAN IP -> 192.168.100.1
-#   3. .config 璁惧琛屼笌涓婚
+# 本脚本补充:
+#   1. 02_network 网口定义 (标准 WAN+LAN: lan1 lan2 lan3 + wan)
+#   2. 默认 LAN IP -> 192.168.100.1
+#   3. .config 设备行与主题
 #================================================================
 set -e
 
-echo "===== DIY Part 2 寮€濮?(JDCloud RE-CP-02) ====="
+echo "===== DIY Part 2 开始 (JDCloud RE-CP-02) ====="
 
-# ===== 纭 Argon 涓婚宸茶 feeds 鍔犺浇 =====
-echo "妫€鏌?Argon 涓婚..."
+# ===== 确认 Argon 主题已被 feeds 加载 =====
+echo "检查 Argon 主题..."
 if [ -d "feeds/kenzok8/luci-theme-argon" ] || [ -d "feeds/argon_theme" ]; then
-    echo "Argon 涓婚 feed 宸插姞杞?
+    echo "Argon 主题 feed 已加载"
 else
-    echo "璀﹀憡: Argon 涓婚 feed 鏈壘鍒帮紝灏濊瘯鐩存帴鍏嬮殕..."
+    echo "警告: Argon 主题 feed 未找到，尝试直接克隆..."
     if [ ! -d "package/luci/themes/luci-theme-argon" ]; then
         git clone --depth 1 https://github.com/jerrykuku/luci-theme-argon.git \
             package/luci/themes/luci-theme-argon 2>/dev/null || true
@@ -34,36 +34,40 @@ else
     fi
 fi
 
-# ===== 鏍稿涓婃父璁惧鏀寔 =====
-echo "鏍稿 RE-CP-02 璁惧鏀寔 (搴斿凡鍦ㄤ笂娓?..."
+# ===== 核对上游设备支持 =====
+echo "核对 RE-CP-02 设备支持 (应已在上游)..."
 DTS_FILE="target/linux/ramips/dts/mt7621_jdcloud_re-cp-02.dts"
 if [ -f "$DTS_FILE" ]; then
-    echo "[OK] DTS 宸插瓨鍦? $DTS_FILE"
+    echo "[OK] DTS 已存在: $DTS_FILE"
 else
-    echo "[WARN] 鏈壘鍒?DTS: $DTS_FILE"
+    echo "[WARN] 未找到 DTS: $DTS_FILE"
 fi
 MK_FILE="target/linux/ramips/image/mt7621.mk"
 if grep -q "jdcloud_re-cp-02" "$MK_FILE" 2>/dev/null; then
-    echo "[OK] mt7621.mk 宸插寘鍚?jdcloud_re-cp-02 璁惧瀹氫箟"
+    echo "[OK] mt7621.mk 已包含 jdcloud_re-cp-02 设备定义"
 else
-    echo "[WARN] mt7621.mk 缂哄皯 jdcloud_re-cp-02 璁惧瀹氫箟"
+    echo "[WARN] mt7621.mk 缺少 jdcloud_re-cp-02 设备定义"
 fi
 
-# ===== eMMC 鐗堥瞾鐝惎鍔ㄤ慨澶? DEVICE_PACKAGES 鎹㈢敤涓婃父 SD 椹卞姩 =====
-# istoreos-24.10 鐨?mt7621.mk 缁?re-cp-02 閰嶇殑鏄?kmod-mmc-mtk (涓嬫父椹卞姩),
-# eMMC 鐗堥瞾鐝埛鍏ュ悗鏃犳硶鍚姩 (鎭╁北 tid-8449025 瀹炴祴; openwrt commit 0764e30
-# 璇存槑 kmod-sdhci-mt7620 涓?kmod-mmc-mtk 鍐茬獊, 鍓嶈€呬负涓婃父瀹炵幇)銆?# 鎶婅澶囧畾涔夐噷鐨?kmod-mmc-mtk 鏇挎崲涓?kmod-sdhci-mt7620銆?if [ -f "$MK_FILE" ]; then
-    echo "淇ˉ mt7621.mk: kmod-mmc-mtk -> kmod-sdhci-mt7620 (eMMC 鐗堝惎鍔ㄤ慨澶?..."
+# ===== eMMC 版鲁班启动修复: DEVICE_PACKAGES 换用上游 SD 驱动 =====
+# istoreos-24.10 的 mt7621.mk 给 re-cp-02 配的是 kmod-mmc-mtk (下游驱动),
+# eMMC 版鲁班刷入后无法启动 (恩山 tid-8449025 实测; openwrt commit 0764e30
+# 说明 kmod-sdhci-mt7620 与 kmod-mmc-mtk 冲突, 前者为上游实现)。
+# 把设备定义里的 kmod-mmc-mtk 替换为 kmod-sdhci-mt7620。
+if [ -f "$MK_FILE" ]; then
+    echo "修补 mt7621.mk: kmod-mmc-mtk -> kmod-sdhci-mt7620 (eMMC 版启动修复)..."
     sed -i '/define Device\/jdcloud_re-cp-02/,/endef/ s/kmod-mmc-mtk/kmod-sdhci-mt7620/' "$MK_FILE"
     grep -A6 "define Device/jdcloud_re-cp-02" "$MK_FILE" | grep "DEVICE_PACKAGES" || true
 fi
 
-# ===== uci-defaults 棣栧惎缃戠粶閰嶇疆淇濋櫓 (LAN 192.168.100.1 + DHCP, 骞傜瓑) =====
-echo "鍐欏叆 uci-defaults 99-jdcloud-defaults..."
+# ===== uci-defaults 首启网络配置保险 (LAN 192.168.100.1 + DHCP, 幂等) =====
+echo "写入 uci-defaults 99-jdcloud-defaults..."
 mkdir -p package/base-files/files/etc/uci-defaults
 cat > package/base-files/files/etc/uci-defaults/99-jdcloud-defaults << 'EOF'
 #!/bin/sh
-# JDCloud RE-CP-02 (浜笢浜戦瞾鐝? 棣栧惎榛樿閰嶇疆淇濋櫓 鈥?骞傜瓑, 鍙畨鍏ㄩ噸澶嶆墽琛?# LAN: 192.168.100.1/24 + DHCP 鏈嶅姟; 涓嶈鐩栧凡鏈夊悎娉曢厤缃?uci -q get network.lan >/dev/null 2>&1 || {
+# JDCloud RE-CP-02 (京东云鲁班) 首启默认配置保险 — 幂等, 可安全重复执行
+# LAN: 192.168.100.1/24 + DHCP 服务; 不覆盖已有合法配置
+uci -q get network.lan >/dev/null 2>&1 || {
     uci set network.lan=interface
     uci set network.lan.proto='static'
 }
@@ -83,13 +87,13 @@ exit 0
 EOF
 chmod +x package/base-files/files/etc/uci-defaults/99-jdcloud-defaults
 
-# ===== 娉ㄥ叆 02_network: 鏍囧噯 WAN+LAN =====
-# RE-CP-02 鍙ｄ綅: lan1/lan2/lan3 = 浜ゆ崲鏈哄彛1-3, wan = gmac1 鐙珛 PHY (ethphy4)
-# 娉ㄦ剰: dtsi 涓?port@4 榛樿 disabled, 涓嶅瓨鍦?lan4, 蹇呴』鏄惧紡鎸囧畾 (涓嶈兘璧伴粯璁ゅ垎鏀?
-# MAC 鏃犻渶澶勭悊: DTS 宸查€氳繃 nvmem 浠?Factory 鍒嗗尯璇诲彇 (gmac0/gmac1 鍚勪竴涓?
+# ===== 注入 02_network: 标准 WAN+LAN =====
+# RE-CP-02 口位: lan1/lan2/lan3 = 交换机口1-3, wan = gmac1 独立 PHY (ethphy4)
+# 注意: dtsi 中 port@4 默认 disabled, 不存在 lan4, 必须显式指定 (不能走默认分支)
+# MAC 无需处理: DTS 已通过 nvmem 从 Factory 分区读取 (gmac0/gmac1 各一个)
 BOARD_NETWORK_FILE="target/linux/ramips/mt7621/base-files/etc/board.d/02_network"
 if [ -f "$BOARD_NETWORK_FILE" ]; then
-    echo "娉ㄥ叆 RE-CP-02 鍒?02_network..."
+    echo "注入 RE-CP-02 到 02_network..."
     python3 - << 'PY'
 from pathlib import Path
 p = Path("target/linux/ramips/mt7621/base-files/etc/board.d/02_network")
@@ -107,15 +111,15 @@ if "jdcloud,re-cp-02" not in text:
             insert_at = text.find("\n", case_idx) + 1
             text = text[:insert_at] + iface + text[insert_at:]
             p.write_text(text)
-            print("02_network 娉ㄥ叆瀹屾垚")
+            print("02_network 注入完成")
 for line in p.read_text().splitlines():
     if "re-cp-02" in line or '"lan1 lan2 lan3"' in line:
         print("  " + line.strip())
 PY
 fi
 
-# ===== 纭繚鍏抽敭閰嶇疆椤瑰啓鍏?.config =====
-echo "纭繚鍏抽敭閰嶇疆椤?.."
+# ===== 确保关键配置项写入 .config =====
+echo "确保关键配置项..."
 if [ -f .config ]; then
     if ! grep -q "CONFIG_TARGET_ramips_mt7621_DEVICE_jdcloud_re-cp-02=y" .config; then
         echo "CONFIG_TARGET_ramips_mt7621_DEVICE_jdcloud_re-cp-02=y" >> .config
@@ -130,8 +134,8 @@ if [ -f .config ]; then
     sed -i '/CONFIG_PACKAGE_luci-theme-istoreui-dark/d' .config 2>/dev/null || true
 fi
 
-# ===== 榛樿 LAN IP -> 192.168.100.1 (iStoreOS 鎯緥, 閬垮厤涓庡厜鐚?192.168.1.x 鍐茬獊) =====
-echo "璁剧疆榛樿 LAN IP 涓?192.168.100.1..."
+# ===== 默认 LAN IP -> 192.168.100.1 (iStoreOS 惯例, 避免与光猫 192.168.1.x 冲突) =====
+echo "设置默认 LAN IP 为 192.168.100.1..."
 if [ -f package/base-files/files/bin/config_generate ]; then
     sed -i 's/192\.168\.1\.1/192.168.100.1/g' package/base-files/files/bin/config_generate
 fi
@@ -141,15 +145,15 @@ if [ -d package/istoreos-files ]; then
     done
 fi
 
-# ===== 鏄剧ず鏈€缁堥厤缃憳瑕?=====
-echo "===== 閰嶇疆鎽樿 ====="
-echo "鐩爣骞冲彴: ramips/mt7621"
-echo "鐩爣璁惧: jdcloud_re-cp-02 (JDCloud RE-CP-02 椴佺彮)"
-echo "婧愮爜鍒嗘敮: $ISTOREOS_BRANCH"
-echo "涓婚: Argon"
-echo "缃戠粶: 鏍囧噯 WAN+LAN (wan=DHCP, lan1-3=妗ユ帴)"
-echo "璺敱鍣?IP: 192.168.100.1"
-echo "绠＄悊鍛樺瘑鐮? 鏃犻璁?(棣栨鐧诲綍鑷璁剧疆)"
-echo "鍥轰欢鐩爣: < 15.5MB (16MB flash)"
+# ===== 显示最终配置摘要 =====
+echo "===== 配置摘要 ====="
+echo "目标平台: ramips/mt7621"
+echo "目标设备: jdcloud_re-cp-02 (JDCloud RE-CP-02 鲁班)"
+echo "源码分支: $ISTOREOS_BRANCH"
+echo "主题: Argon"
+echo "网络: 标准 WAN+LAN (wan=DHCP, lan1-3=桥接)"
+echo "路由器 IP: 192.168.100.1"
+echo "管理员密码: 无预设 (首次登录自行设置)"
+echo "固件目标: < 15.5MB (16MB flash)"
 
-echo "===== DIY Part 2 瀹屾垚 ====="
+echo "===== DIY Part 2 完成 ====="
