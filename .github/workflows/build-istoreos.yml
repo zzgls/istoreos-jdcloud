@@ -188,7 +188,7 @@ jobs:
           # 方案：defconfig 后用 sed 删除旧配置 + echo 写入 =y，再跑一次 defconfig
           # 第二次 defconfig 会保留 =y 并解析所有依赖，确保包被真正编译打包
           echo "===== 强制写入关键包配置 ====="
-          KEY_PKGS="uhttpd uhttpd-mod-lua luci-mod-admin-full luci-mod-system luci-mod-network luci-mod-status luci-app-uhttpd luci-proto-ppp luci-proto-ipv6 luci luci-base luci-theme-argon luci-app-argon-config luci-app-store luci-app-firewall firewall4 luci-app-diskman luci-app-ttyd luci-app-turboacc wpad-mbedtls luci-app-oaf appfilter oaf luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-diskman-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-argon-zh-cn luci-i18n-argon-config-zh-cn"
+          KEY_PKGS="uhttpd uhttpd-mod-lua luci-mod-admin-full luci-mod-system luci-mod-network luci-mod-status luci-app-uhttpd luci-proto-ppp luci-proto-ipv6 luci luci-base luci-theme-argon luci-app-argon-config luci-app-store luci-app-firewall firewall4 luci-app-diskman luci-app-ttyd luci-app-turboacc wpad-mbedtls luci-app-oaf appfilter oaf luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-diskman-zh-cn luci-i18n-ttyd-zh-cn luci-i18n-argon-zh-cn luci-i18n-argon-config-zh-cn kmod-sdhci-mt7620"
           for pkg in $KEY_PKGS; do
             sed -i "/CONFIG_PACKAGE_${pkg}=/d" .config 2>/dev/null || true
             sed -i "/# CONFIG_PACKAGE_${pkg} is not set/d" .config 2>/dev/null || true
@@ -197,8 +197,8 @@ jobs:
             echo "CONFIG_PACKAGE_${pkg}=y" >> .config
           done
 
-          echo "禁用会撑爆 32MB 分区的包..."
-          BLOAT_PKGS="luci-app-clashoo clashoo luci-i18n-clashoo-zh-cn btrfs-progs kmod-fs-btrfs luci-app-diskman-btrfs ntfs-3g ntfs-3g-utils kmod-fs-ntfs3 kmod-fs-exfat exfat-fsck exfat-mkfs e2fsprogs resize2fs tune2fs smartmontools libwebsockets-full"
+          echo "禁用冗余包 (含 eMMC 旧驱动 kmod-mmc-mtk)..."
+          BLOAT_PKGS="luci-app-clashoo clashoo luci-i18n-clashoo-zh-cn btrfs-progs kmod-fs-btrfs luci-app-diskman-btrfs ntfs-3g ntfs-3g-utils kmod-fs-ntfs3 kmod-fs-exfat exfat-fsck exfat-mkfs e2fsprogs resize2fs tune2fs smartmontools libwebsockets-full kmod-mmc-mtk"
           for pkg in $BLOAT_PKGS; do
             sed -i "/CONFIG_PACKAGE_${pkg}=/d" .config 2>/dev/null || true
             echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
@@ -225,6 +225,10 @@ jobs:
           echo "配置完成"
           echo "===== 最终 .config 关键配置 ====="
           grep -E "CONFIG_TARGET_(SYSTEM|SUBTARGET|DEVICE)|CONFIG_TARGET_BOARD|CONFIG_TARGET_PROFILE" .config || true
+          echo "===== eMMC 驱动修复调试 (mmc-mtk vs sdhci-mt7620) ====="
+          grep -E "CONFIG_PACKAGE_kmod-(mmc-mtk|sdhci-mt7620|mmc)=" .config || echo "(.config 中无 mmc/sdhci kmod 行)"
+          echo "--- 设备块 DEVICE_PACKAGES (应为 sdhci-mt7620) ---"
+          grep -A6 "define Device/jdcloud_re-cp-02" target/linux/ramips/image/mt7621.mk | grep -E "DEVICE_PACKAGES|define Device" || true
 
       - name: Download Sources
         working-directory: ${{ github.workspace }}/istoreos
@@ -249,6 +253,11 @@ jobs:
           # 编译固件
           echo "开始编译固件..."
           echo "编译开始时间: $(date '+%Y-%m-%d %H:%M:%S')"
+
+          # ===== 双保险: make 前再次确保设备 DEVICE_PACKAGES 用 sdhci-mt7620 =====
+          sed -i '/define Device\/jdcloud_re-cp-02/,/endef/ s/kmod-mmc-mtk/kmod-sdhci-mt7620/' target/linux/ramips/image/mt7621.mk
+          echo "===== make 前设备块 DEVICE_PACKAGES 确认 ====="
+          grep -A6 "define Device/jdcloud_re-cp-02" target/linux/ramips/image/mt7621.mk | grep "DEVICE_PACKAGES" || true
 
           # 使用 V=s 显示详细输出，失败时可以看到错误
           set -o pipefail
