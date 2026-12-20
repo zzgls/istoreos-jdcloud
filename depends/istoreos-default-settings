@@ -1,69 +1,40 @@
 #================================================================
-# iStoreOS 默认设置 - 京东云 RE-SP-01B 专用
-# 此文件中的配置会通过 DIY 脚本应用到固件中
+# iStoreOS 默认设置 - 京东云 RE-CP-02 (鲁班) 专用
+# 此文件中的配置会通过 DIY 脚本应用到固件中（参考文件）
 #================================================================
 
 # ----- 基本系统设置 -----
-
-# 主机名
 hostname=iStoreOS
-
-# 时区
 timezone=CST-8
 zonename=Asia/Shanghai
 
-# ----- 网络设置 -----
-
-# LAN 口默认 IP (与 diy-part2.sh 的 99-custom-network 一致)
-lan_ipaddr=192.168.12.1
+# ----- 网络设置 (标准 WAN+LAN) -----
+# LAN: lan1/lan2/lan3 桥接, 默认 IP (与 diy-part2.sh 的 config_generate 修改一致)
+lan_ipaddr=192.168.100.1
 lan_netmask=255.255.255.0
 
-# WAN 口默认协议 (dhcp 自动获取)
+# WAN: 第 4 口 (gmac1), 默认 DHCP 自动获取; 也支持 PPPoE 拨号
 wan_proto=dhcp
 
-# DNS 服务器
-dns_server=192.168.12.1
+# DNS
+dns_server=192.168.100.1
 
 # ----- WiFi 设置 -----
-
 # WiFi 不预设 SSID/密码，首次登录后在 LuCI 中配置
+# 芯片: MT7905DAN (2.4G) + MT7975DN (5G), mt76 驱动
 
 # ----- 系统管理 -----
-
 # root 密码: 无预设，首次登录 LuCI/SSH 时由用户自行设置
-
-# SSH 服务
 ssh_enabled=yes
-
-# HTTP 服务
 http_enabled=yes
 https_enabled=no
 
-# ----- 存储/NAS -----
-
-# 自动挂载 USB 设备
+# ----- 存储 -----
 automount_enabled=yes
-# 自动挂载路径
-automount_path=/mnt/sda1
-
-# Samba 共享
-samba_enabled=yes
-samba_workgroup=WORKGROUP
 
 # ----- 网络优化 -----
-
-# 硬件 NAT 加速 (MT7621 支持)
 hardware_nat=yes
-
-# IPv6
 ipv6_enabled=yes
 
-# ----- 日志 -----
-
-# 系统日志
-log_size=256
-
 # ----- 备注 -----
-# 以上设置大部分会在 iStoreOS 源码中由默认配置覆盖
-# 此文件作为参考和自定义入口
-# 实际生效的修改请通过 diy-part1.sh 中的 UCI defaults 脚本实现
+# 实际生效的修改见 diy-part1.sh / diy-part2.sh 中的脚本
