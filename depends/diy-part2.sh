@@ -60,13 +60,27 @@ if [ -f "$MK_FILE" ]; then
     grep -A6 "define Device/jdcloud_re-cp-02" "$MK_FILE" | grep "DEVICE_PACKAGES" || true
 fi
 
-# ===== uci-defaults 首启网络配置保险 (LAN 192.168.100.1 + DHCP, 幂等) =====
+# ===== uci-defaults 首启默认配置 (主题/时区/主机名 + 网络, 幂等) =====
+# 注意: diy-part2 在 diy-part1 之后执行, 会覆盖 diy-part1 写的同名文件,
+#       所以主题/时区/主机名/网络 全部在这里统一设置, 避免丢失。
 echo "写入 uci-defaults 99-jdcloud-defaults..."
 mkdir -p package/base-files/files/etc/uci-defaults
 cat > package/base-files/files/etc/uci-defaults/99-jdcloud-defaults << 'EOF'
 #!/bin/sh
-# JDCloud RE-CP-02 (京东云鲁班) 首启默认配置保险 — 幂等, 可安全重复执行
-# LAN: 192.168.100.1/24 + DHCP 服务; 不覆盖已有合法配置
+# JDCloud RE-CP-02 (京东云鲁班) 首启默认配置 — 幂等, 可安全重复执行
+# 统一设置: Argon 主题 / 时区 / 主机名 / LAN 192.168.100.1 + DHCP
+
+# ===== 默认主题 Argon =====
+uci set luci.main.mediaurlbase='/luci-static/argon' 2>/dev/null || true
+uci commit luci 2>/dev/null || true
+
+# ===== 时区 / 主机名 =====
+uci set system.@system[0].timezone='CST-8'
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci set system.@system[0].hostname='iStoreOS'
+uci commit system
+
+# ===== 网络 (LAN 192.168.100.1 + DHCP, 不覆盖已有合法配置) =====
 uci -q get network.lan >/dev/null 2>&1 || {
     uci set network.lan=interface
     uci set network.lan.proto='static'
