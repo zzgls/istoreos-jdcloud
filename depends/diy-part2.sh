@@ -71,7 +71,7 @@ cat > package/base-files/files/etc/uci-defaults/99-jdcloud-defaults << 'EOF'
 # 统一设置: Argon 主题 / 时区 / 主机名 / LAN 192.168.100.1 + DHCP
 
 # ===== 默认主题 Argon =====
-uci set luci.main.mediaurlbase='/luci-static/argon' 2>/dev/null || true
+uci set luci.main.mediaurlbase='/luci-static/bootstrap' 2>/dev/null || true
 uci commit luci 2>/dev/null || true
 
 # ===== 时区 / 主机名 =====
@@ -137,12 +137,6 @@ if [ -f .config ]; then
     if ! grep -q "CONFIG_TARGET_ramips_mt7621_DEVICE_jdcloud_re-cp-02=y" .config; then
         echo "CONFIG_TARGET_ramips_mt7621_DEVICE_jdcloud_re-cp-02=y" >> .config
     fi
-    if ! grep -q "CONFIG_PACKAGE_luci-theme-argon=y" .config; then
-        echo "CONFIG_PACKAGE_luci-theme-argon=y" >> .config
-    fi
-    if ! grep -q "CONFIG_PACKAGE_luci-app-argon-config=y" .config; then
-        echo "CONFIG_PACKAGE_luci-app-argon-config=y" >> .config
-    fi
     sed -i '/CONFIG_PACKAGE_luci-theme-istoreui/d' .config 2>/dev/null || true
     sed -i '/CONFIG_PACKAGE_luci-theme-istoreui-dark/d' .config 2>/dev/null || true
 fi
@@ -185,7 +179,7 @@ config device
 	option type 'bridge'
 	list ports 'lan1'
 	list ports 'lan2'
-	list ports 'lan3'
+	list ports 'bat0'
 
 config interface 'lan'
 	option device 'br-lan'
@@ -201,6 +195,27 @@ config interface 'wan'
 config interface 'wan6'
 	option device 'wan'
 	option proto 'dhcpv6'
+
+# ===== v2.6: batman-adv 自适应组网 =====
+config interface 'bat0'
+	option proto 'batadv'
+	option routing_algo 'BATMAN_IV'
+	option gw_mode 'off'
+	option bridge_loop_avoidance '1'
+	option distributed_arp_table '1'
+	option fragmentation '1'
+	option multicast_mode '0'
+
+# 无线 802.11s mesh 口 (wifi-iface mesh0 会绑定到这个网络接口)
+config interface 'batmesh'
+	option proto 'batadv_hardif'
+	option master 'bat0'
+
+# lan3 作为有线回程口: 两台同固件设备的 lan3 相连 -> batman 走有线 (优先于 5G mesh)
+config interface 'batlan3'
+	option proto 'batadv_hardif'
+	option device 'lan3'
+	option master 'bat0'
 NETCFG
 
 cat > package/base-files/files/etc/config/system << 'SYSCFG'
@@ -237,6 +252,8 @@ config wifi-iface 'default_radio0'
 	option mode 'ap'
 	option ssid 'TianYiWiFi'
 	option encryption 'none'
+	option ieee80211k '1'
+	option ieee80211v '1'
 
 config wifi-device 'radio1'
 	option type 'mac80211'
@@ -254,6 +271,18 @@ config wifi-iface 'default_radio1'
 	option mode 'ap'
 	option ssid 'TianYiWiFi'
 	option encryption 'none'
+	option ieee80211k '1'
+	option ieee80211v '1'
+
+# v2.6: 5G 802.11s 无线 Mesh 回程 (同固件=同 mesh_id/密码 -> 自动互连)
+config wifi-iface 'mesh0'
+	option device 'radio1'
+	option network 'batmesh'
+	option mode 'mesh'
+	option mesh_id 'TianYiMesh'
+	option encryption 'sae'
+	option key 'TianYiMesh8888'
+	option mesh_fwding '0'
 WLCFG
 
 chmod 644 package/base-files/files/etc/config/network package/base-files/files/etc/config/system package/base-files/files/etc/config/wireless
@@ -386,6 +415,7 @@ cat > package/base-files/files/etc/rc.local << 'RCLOCAL'
 #!/bin/sh
 # JDCloud RE-CP-02: 启动 LED 状态守护 (网络 OK -> 绿常亮, 波动 -> 绿闪, 不通 -> 蓝闪)
 [ -x /usr/sbin/ledstate.sh ] && /usr/sbin/ledstate.sh start >/dev/null 2>&1
+[ -x /usr/sbin/meshrole.sh ] && /usr/sbin/meshrole.sh start >/dev/null 2>&1
 exit 0
 RCLOCAL
 chmod +x package/base-files/files/etc/rc.local
@@ -456,3 +486,231 @@ echo "管理员密码: 无预设 (首次登录自行设置)"
 echo "固件目标: < 15.5MB (16MB flash)"
 
 echo "===== DIY Part 2 完成 ====="
+
+# ===== v2.6: 自适应组网 (batman-adv) 脚本 + 上网向导 LuCI 页面 =====
+echo "写入 v2.6 meshrole.sh / 上网向导 / WiFi 快速设置 ..."
+mkdir -p package/base-files/files/usr/lib/lua/luci/controller package/base-files/files/usr/lib/lua/luci/model/cbi
+
+cat > package/base-files/files/usr/sbin/meshrole.sh << 'MESHROLE_EOF'
+#!/bin/sh
+# v2.6: adaptive mesh role daemon for JDCloud RE-CP-02
+#  WAN has internet            -> gateway: 192.168.100.1, DHCP server on, batman gw_mode server
+#  another batman gateway seen -> node:    192.168.100.<MAC-derived>, DHCP off, gw_mode client
+#  else (standalone)           -> gateway-like (192.168.100.1, DHCP on, gw_mode server)
+# Run from /etc/rc.local. Re-check every 20s; reset ip/dhcp only when the role changes.
+
+STATE=/tmp/meshrole.state
+PIDFILE=/var/run/meshrole.pid
+
+log() { logger -t meshrole "$*"; }
+
+wan_online() {
+	st=$(ubus call network.interface.wan status 2>/dev/null)
+	echo "$st" | grep -q '"ipv4-address"' || return 1
+	dev=$(echo "$st" | sed -n 's/.*"l3_device": *"\([^"]*\)".*/\1/p' | head -1)
+	[ -n "$dev" ] || dev=wan
+	ping -c 1 -W 2 -I "$dev" 223.5.5.5 >/dev/null 2>&1
+}
+
+other_gateway() {
+	out=$(batctl meshif bat0 gwl 2>/dev/null) || return 1
+	[ -z "$out" ] && return 1
+	self=$(cat /sys/class/net/bat0/address 2>/dev/null)
+	echo "$out" | grep -E '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}' | grep -vi "$self" | grep -q .
+}
+
+node_ip() {
+	mac=$(cat /sys/class/net/eth0/address 2>/dev/null)
+	last=${mac##*:}
+	n=$((0x$last % 70 + 20))
+	echo "192.168.100.$n"
+}
+
+set_gw_mode() {
+	batctl meshif bat0 gw_mode "$1" >/dev/null 2>&1
+}
+
+apply_role() {
+	role="$1"
+	if [ "$role" = gateway ]; then
+		set_gw_mode server
+		uci -q set dhcp.lan.ignore=0
+		uci -q commit dhcp
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		cur=$(uci -q get network.lan.ipaddr)
+		if [ "$cur" != "192.168.100.1" ]; then
+			uci -q set network.lan.ipaddr='192.168.100.1'
+			uci -q commit network
+			/etc/init.d/network reload >/dev/null 2>&1
+		fi
+		log "role=gateway ip=192.168.100.1 gw_mode=server"
+	else
+		set_gw_mode client
+		uci -q set dhcp.lan.ignore=1
+		uci -q commit dhcp
+		/etc/init.d/dnsmasq restart >/dev/null 2>&1
+		ip=$(node_ip)
+		cur=$(uci -q get network.lan.ipaddr)
+		if [ "$cur" != "$ip" ]; then
+			uci -q set network.lan.ipaddr="$ip"
+			uci -q commit network
+			/etc/init.d/network reload >/dev/null 2>&1
+		fi
+		log "role=node ip=$ip gw_mode=client"
+	fi
+}
+
+loop() {
+	while :; do
+		if wan_online; then
+			role=gateway
+		elif other_gateway; then
+			role=node
+		else
+			role=gateway
+		fi
+		prev=$(cat "$STATE" 2>/dev/null)
+		if [ "$role" != "$prev" ]; then
+			echo "$role" > "$STATE"
+			apply_role "$role"
+		else
+			if [ "$role" = gateway ]; then set_gw_mode server; else set_gw_mode client; fi
+		fi
+		sleep 20
+	done
+}
+
+case "$1" in
+	start)
+		[ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null && exit 0
+		loop >/dev/null 2>&1 &
+		echo $! > "$PIDFILE"
+		;;
+	stop)
+		[ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+		rm -f "$PIDFILE"
+		;;
+	*)
+		exit 0
+		;;
+esac
+MESHROLE_EOF
+chmod 755 package/base-files/files/usr/sbin/meshrole.sh
+
+cat > package/base-files/files/usr/lib/lua/luci/controller/netwizard.lua << 'NETWIZ_CTL_EOF'
+local fs = require "nixio.fs"
+module("luci.controller.netwizard", package.seeall)
+
+function index()
+	if not fs.access("/etc/config/network") then
+		return
+	end
+
+	entry({"admin", "network", "wizard"}, alias("admin", "network", "wizard", "main"), _("上网向导"), 30).dependent = false
+	entry({"admin", "network", "wizard", "main"}, cbi("netwizard"), _("上网向导"), 1)
+end
+NETWIZ_CTL_EOF
+
+cat > package/base-files/files/usr/lib/lua/luci/model/cbi/netwizard.lua << 'NETWIZ_CBI_EOF'
+local m, s, o
+
+m = Map("network", translate("上网向导"),
+	translate("选择 WAN 上网方式并填写参数，然后点“保存并应用”。WiFi 名称和密码在“WiFi 快速设置”里改。"))
+
+s = m:section(NamedSection, "wan", "interface", translate("WAN 上网方式"))
+s.addremove = false
+
+o = s:option(ListValue, "proto", translate("上网方式"))
+o:value("dhcp", translate("自动获取 (DHCP) — 光猫/上级路由直接插 WAN 口"))
+o:value("pppoe", translate("宽带拨号 (PPPoE) — 需要账号密码"))
+o:value("static", translate("静态 IP — 手动填地址"))
+o.default = "dhcp"
+o.rmempty = false
+
+o = s:option(Value, "username", translate("PPPoE 用户名"))
+o:depends("proto", "pppoe")
+
+o = s:option(Value, "password", translate("PPPoE 密码"))
+o.password = true
+o:depends("proto", "pppoe")
+
+o = s:option(Value, "ipaddr", translate("IP 地址"))
+o:depends("proto", "static")
+
+o = s:option(Value, "netmask", translate("子网掩码"))
+o:depends("proto", "static")
+
+o = s:option(Value, "gateway", translate("网关"))
+o:depends("proto", "static")
+
+o = s:option(Value, "dns", translate("DNS 服务器"))
+o:depends("proto", "static")
+o.description = translate("多个用空格分隔，例如 223.5.5.5 119.29.29.29")
+
+return m
+NETWIZ_CBI_EOF
+
+cat > package/base-files/files/usr/lib/lua/luci/controller/wifisetup.lua << 'WIFISET_CTL_EOF'
+local fs = require "nixio.fs"
+module("luci.controller.wifisetup", package.seeall)
+
+function index()
+	if not fs.access("/etc/config/wireless") then
+		return
+	end
+
+	entry({"admin", "network", "wifisetup"}, alias("admin", "network", "wifisetup", "main"), _("WiFi 快速设置"), 31).dependent = false
+	entry({"admin", "network", "wifisetup", "main"}, cbi("wifisetup"), _("WiFi 快速设置"), 1)
+end
+WIFISET_CTL_EOF
+
+cat > package/base-files/files/usr/lib/lua/luci/model/cbi/wifisetup.lua << 'WIFISET_CBI_EOF'
+local m = Map("wireless", translate("WiFi 快速设置"),
+	translate("修改 2.4G / 5G 的 WiFi 名称和密码。两台同固件设备请保持相同设置（自动组网/漫游用同一 SSID）。"))
+
+local function add_iface(sid, title)
+	local s = m:section(NamedSection, sid, "wifi-iface", title)
+	s.addremove = false
+
+	local o = s:option(Value, "ssid", translate("WiFi 名称 (SSID)"))
+	o.rmempty = false
+	o.default = "TianYiWiFi"
+
+	o = s:option(ListValue, "encryption", translate("加密方式"))
+	o:value("none", translate("无密码 / 开放"))
+	o:value("psk2", translate("WPA2-PSK"))
+	o:value("sae", translate("WPA3-SAE"))
+	o.default = "none"
+
+	o = s:option(Value, "key", translate("WiFi 密码"))
+	o.password = true
+	o.rmempty = true
+	o.description = translate("开放网络不用填；加密至少 8 位。")
+
+	return s
+end
+
+add_iface("default_radio0", "2.4G WiFi")
+add_iface("default_radio1", "5G WiFi")
+
+-- 802.11r: 只有加密(psk2/sae)时才开, 开放网不设(hostapd 的 FT 不支持开放)
+m.on_after_commit = function(self)
+	local w = require("luci.model.uci").cursor()
+	for _, sid in ipairs({"default_radio0", "default_radio1"}) do
+		local enc = w:get("wireless", sid, "encryption")
+		if enc == "psk2" or enc == "sae" or enc == "psk-mixed" then
+			w:set("wireless", sid, "ieee80211r", "1")
+			w:set("wireless", sid, "mobility_domain", "4a6a")
+			w:set("wireless", sid, "ft_over_ds", "1")
+			w:set("wireless", sid, "ft_psk_generate_local", "1")
+		else
+			w:delete("wireless", sid, "ieee80211r")
+		end
+	end
+	w:commit("wireless")
+end
+
+return m
+WIFISET_CBI_EOF
+
+echo "v2.6 自适应组网 / 向导 文件写入完成"
