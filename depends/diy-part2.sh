@@ -87,7 +87,6 @@ uci -q get network.lan >/dev/null 2>&1 || {
 }
 uci set network.lan.ipaddr='192.168.100.1'
 uci set network.lan.netmask='255.255.255.0'
-uci -q set network.lan.gateway='192.168.100.1'
 uci -q get dhcp.lan >/dev/null 2>&1 || {
     uci set dhcp.lan=dhcp
     uci set dhcp.lan.interface='lan'
@@ -158,6 +157,102 @@ if [ -d package/istoreos-files ]; then
         sed -i 's/192\.168\.1\.1/192.168.100.1/g' "$f"
     done
 fi
+
+# ===== v2.3: 直接烤入完整网络/系统/WiFi 配置 (不依赖首次启动生成) =====
+# 原因: v2.2 开机后 LAN 全静默。squashfs 里本就没有 /etc/config/network,
+# 完全依赖首次启动 config_generate + uci commit 写入 overlay。若该步骤失败,
+# netifd 就没有任何接口配置。这里把完整配置直接放进 base-files (rootfs 只读层),
+# 不依赖 uci-defaults / config_generate / overlay 是否工作。
+echo "烤入 /etc/config/network + system + wireless ..."
+mkdir -p package/base-files/files/etc/config
+
+cat > package/base-files/files/etc/config/network << 'NETCFG'
+config interface 'loopback'
+	option device 'lo'
+	option proto 'static'
+	option ipaddr '127.0.0.1'
+	option netmask '255.0.0.0'
+
+config globals 'globals'
+	option ula_prefix 'auto'
+	option packet_steering '1'
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'lan1'
+	list ports 'lan2'
+	list ports 'lan3'
+
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+	option ipaddr '192.168.100.1'
+	option netmask '255.255.255.0'
+	option ip6assign '60'
+
+config interface 'wan'
+	option device 'wan'
+	option proto 'dhcp'
+
+config interface 'wan6'
+	option device 'wan'
+	option proto 'dhcpv6'
+NETCFG
+
+cat > package/base-files/files/etc/config/system << 'SYSCFG'
+config system
+	option hostname 'iStoreOS'
+	option timezone 'CST-8'
+	option zonename 'Asia/Shanghai'
+	option ttylogin '0'
+	option log_size '128'
+	option urandom_seed '0'
+
+config timeserver 'ntp'
+	option enabled '1'
+	option enable_server '0'
+	list server '0.openwrt.pool.ntp.org'
+	list server '1.openwrt.pool.ntp.org'
+	list server '2.openwrt.pool.ntp.org'
+	list server '3.openwrt.pool.ntp.org'
+SYSCFG
+
+cat > package/base-files/files/etc/config/wireless << 'WLCFG'
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option phy 'phy0'
+	option band '2G'
+	option channel 'auto'
+	option htmode 'HE20'
+	option country 'CN'
+	option disabled '0'
+
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'TianYiWiFi'
+	option encryption 'none'
+
+config wifi-device 'radio1'
+	option type 'mac80211'
+	option phy 'phy1'
+	option band '5G'
+	option channel 'auto'
+	option htmode 'HE80'
+	option country 'CN'
+	option disabled '0'
+
+config wifi-iface 'default_radio1'
+	option device 'radio1'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'TianYiWiFi'
+	option encryption 'none'
+WLCFG
+
+chmod 644 package/base-files/files/etc/config/network package/base-files/files/etc/config/system package/base-files/files/etc/config/wireless
 
 # ===== 显示最终配置摘要 =====
 echo "===== 配置摘要 ====="
