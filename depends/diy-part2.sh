@@ -158,6 +158,9 @@ if [ -d package/istoreos-files ]; then
     done
 fi
 
+# v2.4 修复: band 必须小写 '2g'/'5g'。netifd-wireless.sh 的 case 分支大小写敏感,
+# 写 '5G' + channel 'auto' 会被误归一成 2g/hwmode=g, 导致 5G radio 起不来。
+
 # ===== v2.3: 直接烤入完整网络/系统/WiFi 配置 (不依赖首次启动生成) =====
 # 原因: v2.2 开机后 LAN 全静默。squashfs 里本就没有 /etc/config/network,
 # 完全依赖首次启动 config_generate + uci commit 写入 overlay。若该步骤失败,
@@ -222,7 +225,7 @@ cat > package/base-files/files/etc/config/wireless << 'WLCFG'
 config wifi-device 'radio0'
 	option type 'mac80211'
 	option phy 'phy0'
-	option band '2G'
+	option band '2g'
 	option channel 'auto'
 	option htmode 'HE20'
 	option country 'CN'
@@ -238,7 +241,7 @@ config wifi-iface 'default_radio0'
 config wifi-device 'radio1'
 	option type 'mac80211'
 	option phy 'phy1'
-	option band '5G'
+	option band '5g'
 	option channel 'auto'
 	option htmode 'HE80'
 	option country 'CN'
