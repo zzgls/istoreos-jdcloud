@@ -254,6 +254,138 @@ WLCFG
 
 chmod 644 package/base-files/files/etc/config/network package/base-files/files/etc/config/system package/base-files/files/etc/config/wireless
 
+# ===== LED 状态机: 改 DTS 别名 + 红常亮默认态 =====
+# 红常亮=电源/硬件OK (gpio-leds default-state=on, 内核点亮)
+# 红闪=启动中 (led-boot=red -> diag.sh preinit 闪烁)
+# 蓝常亮=系统OK (led-running=blue -> diag.sh done 常亮)
+# 之后由 /usr/sbin/ledstate.sh 接管: 蓝闪/绿常亮/绿闪
+if [ -f "$DTS_FILE" ]; then
+python3 - << 'PY'
+from pathlib import Path
+p = Path("target/linux/ramips/dts/mt7621_jdcloud_re-cp-02.dts")
+t = p.read_text()
+t = t.replace("led-boot = &led_status_blue;", "led-boot = &led_status_red;")
+t = t.replace("led-running = &led_status_green;", "led-running = &led_status_blue;")
+old = ('led_status_red: led-0 {\n'
+       '\t\t\tcolor = <LED_COLOR_ID_RED>;\n'
+       '\t\t\tfunction = LED_FUNCTION_STATUS;\n'
+       '\t\t\tgpios = <&gpio 6 GPIO_ACTIVE_LOW>;\n')
+if 'default-state = "on";' not in t and old in t:
+    t = t.replace(old, old + '\t\t\tdefault-state = "on";\n')
+p.write_text(t)
+for line in t.splitlines():
+    if 'led-' in line or 'default-state' in line:
+        print("  " + line.strip())
+PY
+fi
+
+echo "写入 LED 守护脚本 ledstate.sh + rc.local ..."
+mkdir -p package/base-files/files/usr/sbin
+cat > package/base-files/files/usr/sbin/ledstate.sh << 'LEDSCRIPT'
+#!/bin/sh
+# JDCloud RE-CP-02 (鲁班) 三色状态 LED 守护脚本
+# 红常亮: 电源/硬件 OK      (DTS gpio-leds default-state=on)
+# 红闪  : 启动中            (DTS led-boot=red, diag.sh preinit)
+# 蓝常亮: 系统 OK 已进系统  (led-running=blue, diag.sh done)
+# 蓝闪  : 系统 OK 但网络不通
+# 绿常亮: 系统 + 网络都 OK
+# 绿闪  : 网络波动 (刚断线的过渡态, 连续 3 次探测失败转蓝闪)
+
+LEDS=/sys/class/leds
+PIDFILE=/var/run/ledstate.pid
+TARGET=223.5.5.5
+
+find_led() {
+	for p in "$LEDS"/*"$1"*; do
+		[ -d "$p" ] && { echo "$p"; return 0; }
+	done
+	return 1
+}
+
+RED=$(find_led red)
+BLUE=$(find_led blue)
+GREEN=$(find_led green)
+
+led_off()   { [ -n "$1" ] && { echo none > "$1/trigger" 2>/dev/null; echo 0 > "$1/brightness" 2>/dev/null; }; }
+led_on()    { [ -n "$1" ] && { echo none > "$1/trigger" 2>/dev/null; echo 1 > "$1/brightness" 2>/dev/null; }; }
+led_blink() { [ -n "$1" ] && { echo timer > "$1/trigger" 2>/dev/null; echo 400 > "$1/delay_on" 2>/dev/null; echo 400 > "$1/delay_off" 2>/dev/null; }; }
+all_off()   { led_off "$RED"; led_off "$BLUE"; led_off "$GREEN"; }
+
+state_blue_on()     { all_off; led_on "$BLUE"; }
+state_blue_blink()  { all_off; led_blink "$BLUE"; }
+state_green_on()    { all_off; led_on "$GREEN"; }
+state_green_blink() { all_off; led_blink "$GREEN"; }
+
+run() {
+	# 系统已进入用户态: 先蓝常亮, 再根据网络状况切换
+	state_blue_on
+	sleep 2
+
+	state=init
+	fails=0
+	while :; do
+		if ping -c 1 -W 2 -q "$TARGET" >/dev/null 2>&1; then
+			fails=0
+			if [ "$state" != ok ]; then
+				state=ok
+				state_green_on
+				logger -t ledstate "network ok -> green solid"
+			fi
+		else
+			case "$state" in
+				ok)
+					state=flap; fails=1
+					state_green_blink
+					logger -t ledstate "network flap -> green blink"
+					;;
+				flap)
+					fails=$((fails+1))
+					if [ $fails -ge 3 ]; then
+						state=down
+						state_blue_blink
+						logger -t ledstate "network down -> blue blink"
+					fi
+					;;
+				*)
+					if [ "$state" != down ]; then
+						state=down
+						state_blue_blink
+						logger -t ledstate "network unavailable -> blue blink"
+					fi
+					;;
+			esac
+		fi
+		sleep 3
+	done
+}
+
+start() {
+	[ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null && return 0
+	run >/dev/null 2>&1 &
+	echo $! > "$PIDFILE"
+}
+
+stop() {
+	[ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+	rm -f "$PIDFILE"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	*) run ;;
+esac
+LEDSCRIPT
+chmod +x package/base-files/files/usr/sbin/ledstate.sh
+
+cat > package/base-files/files/etc/rc.local << 'RCLOCAL'
+#!/bin/sh
+# JDCloud RE-CP-02: 启动 LED 状态守护 (网络 OK -> 绿常亮, 波动 -> 绿闪, 不通 -> 蓝闪)
+[ -x /usr/sbin/ledstate.sh ] && /usr/sbin/ledstate.sh start >/dev/null 2>&1
+exit 0
+RCLOCAL
+chmod +x package/base-files/files/etc/rc.local
+
 # ===== 显示最终配置摘要 =====
 echo "===== 配置摘要 ====="
 echo "目标平台: ramips/mt7621"
