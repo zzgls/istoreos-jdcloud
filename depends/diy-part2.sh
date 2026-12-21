@@ -242,7 +242,8 @@ config wifi-device 'radio1'
 	option type 'mac80211'
 	option phy 'phy1'
 	option band '5g'
-	option channel 'auto'
+	# v2.5: 固定非 DFS 信道 36 (ACS 选 52/60/64 都是 DFS 会等 60s CAC 才广播)
+	option channel '36'
 	option htmode 'HE80'
 	option country 'CN'
 	option disabled '0'
@@ -404,6 +405,45 @@ cat > package/base-files/files/usr/local/sbin/mount_root << 'MRWRAP'
 exec /sbin/mount_root "$@"
 MRWRAP
 chmod +x package/base-files/files/usr/local/sbin/mount_root
+
+# ===== v2.5: /sbin/firstboot 的 MTD 支持 (reset 才能用) =====
+# iStoreOS 的 /sbin/firstboot (jffs2reset -> 同文件) 只认 ext4 数据分区 (第3分区), 在 MTD/ramips 上
+# 走 get_overlay_partition 直接失败 exit 1 -> LuCI 的"恢复出厂设置" (fs.exec('/sbin/firstboot',['-r','-y'])) 无效。
+# 换成 MTD 版: 擦除 rootfs_data 分区 (回到 0xFF) -> 下次启动标准 fstools mount_root 重新格式化 jffs2。
+# 注意擦除后必须 reboot -f (走 procd 的普通 reboot 会卡住, 实测)。烤进 squashfs 的配置不受影响。
+cat > package/base-files/files/sbin/firstboot << 'FIRSTBOOT'
+#!/bin/sh
+# v2.5: MTD/ramips compatible firstboot for JDCloud RE-CP-02
+# iStoreOS 的 firstboot 只支持 ext4 overlay 数据分区, MTD 上 get_overlay_partition 失败。
+# 这里改成擦除 rootfs_data MTD 分区 (回到 0xFF), 下次启动标准 fstools mount_root
+# 会重新建 jffs2 overlay; squashfs rootfs 里烤入的配置不受影响。
+
+CONFIRM=n
+REBOOT=n
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-y) CONFIRM=y ;;
+		-r) REBOOT=y ;;
+	esac
+	shift
+done
+
+if [ "$CONFIRM" != "y" ]; then
+	echo "This will erase all settings and remove any installed packages. Are you sure? [N/y]"
+	read a
+	[ "$a" = "y" ] || [ "$a" = "Y" ] || exit 1
+fi
+
+name=$(cat /proc/mtd 2>/dev/null | sed -n 's/^\(mtd[0-9]*\):.*"rootfs_data".*/\1/p' | head -1)
+[ -n "$name" ] || { echo "rootfs_data MTD partition not found" >&2; exit 1; }
+
+/sbin/mtd erase rootfs_data || { echo "mtd erase failed" >&2; exit 1; }
+sync
+[ "$REBOOT" = "y" ] && reboot -f
+exit 0
+FIRSTBOOT
+chmod +x package/base-files/files/sbin/firstboot
+echo "firstboot: MTD 版已写入"
 # ===== 显示最终配置摘要 =====
 echo "===== 配置摘要 ====="
 echo "目标平台: ramips/mt7621"
