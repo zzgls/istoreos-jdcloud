@@ -316,13 +316,15 @@ echo "写入 LED 守护脚本 ledstate.sh + rc.local ..."
 mkdir -p package/base-files/files/usr/sbin
 cat > package/base-files/files/usr/sbin/ledstate.sh << 'LEDSCRIPT'
 #!/bin/sh
-# JDCloud RE-CP-02 (鲁班) 三色状态 LED 守护脚本
-# 红常亮: 电源/硬件 OK      (DTS gpio-leds default-state=on)
-# 红闪  : 启动中            (DTS led-boot=red, diag.sh preinit)
-# 蓝常亮: 系统 OK 已进系统  (led-running=blue, diag.sh done)
-# 蓝闪  : 系统 OK 但网络不通
-# 绿常亮: 系统 + 网络都 OK
-# 绿闪  : 网络波动 (刚断线的过渡态, 连续 3 次探测失败转蓝闪)
+# v2.7: JDCloud RE-CP-02 (鲁班) 三色状态 LED 诊断状态机
+# 红常亮   : 电源/硬件 OK                 (DTS gpio-leds default-state=on)
+# 红闪     : 启动中                       (DTS led-boot=red, diag.sh preinit)
+# 蓝常亮   : 系统 OK, 但 WAN 口没插网线   (wan carrier = 0)
+# 蓝慢闪   : 有链路, 但没拿到 IP / 没拨上号 (1s 亮 / 1s 灭, PPPoE 失败 / DHCP 无响应)
+# 蓝快闪   : 拿到 IP 但 ping 不通网关      (0.25s 亮 / 0.25s 灭 -> 光猫/上级路由问题)
+# 蓝+绿快闪: 网关通但外网/DNS 不通         (蓝绿 0.25s 交替 -> 可能欠费/上游故障)
+# 绿常亮   : 外网正常
+# 绿闪     : 网络波动 (偶发失败; 连续 3 次才切到对应的故障灯)
 
 LEDS=/sys/class/leds
 PIDFILE=/var/run/ledstate.pid
@@ -339,56 +341,117 @@ RED=$(find_led red)
 BLUE=$(find_led blue)
 GREEN=$(find_led green)
 
-led_off()   { [ -n "$1" ] && { echo none > "$1/trigger" 2>/dev/null; echo 0 > "$1/brightness" 2>/dev/null; }; }
-led_on()    { [ -n "$1" ] && { echo none > "$1/trigger" 2>/dev/null; echo 1 > "$1/brightness" 2>/dev/null; }; }
-led_blink() { [ -n "$1" ] && { echo timer > "$1/trigger" 2>/dev/null; echo 400 > "$1/delay_on" 2>/dev/null; echo 400 > "$1/delay_off" 2>/dev/null; }; }
-all_off()   { led_off "$RED"; led_off "$BLUE"; led_off "$GREEN"; }
+for l in "$RED" "$BLUE" "$GREEN"; do
+	[ -n "$l" ] && echo none > "$l/trigger" 2>/dev/null
+done
 
-state_blue_on()     { all_off; led_on "$BLUE"; }
-state_blue_blink()  { all_off; led_blink "$BLUE"; }
-state_green_on()    { all_off; led_on "$GREEN"; }
-state_green_blink() { all_off; led_blink "$GREEN"; }
+led() { [ -n "$1" ] && echo "$2" > "$1/brightness" 2>/dev/null; }
+
+# 0.25s 粒度软件闪灯 (busybox sleep 不支持小数; ucode 的 sleep(ms) 可以)
+sleeptick() { ucode -e 'sleep(250);' >/dev/null 2>&1; }
+
+# state: ok | flap | nolink | noip | nogw | noinet
+# n: 0..11 (12 x 0.25s = 3s)
+paint() {
+	st="$1"; n="$2"
+	case "$st" in
+	flap)
+		if [ $((n % 4)) -lt 2 ]; then led "$GREEN" 1; else led "$GREEN" 0; fi
+		led "$BLUE" 0
+		;;
+	noip)
+		if [ $((n % 8)) -lt 4 ]; then led "$BLUE" 1; else led "$BLUE" 0; fi
+		led "$GREEN" 0
+		;;
+	nogw)
+		if [ $((n % 2)) -eq 0 ]; then led "$BLUE" 1; else led "$BLUE" 0; fi
+		led "$GREEN" 0
+		;;
+	noinet)
+		if [ $((n % 2)) -eq 0 ]; then led "$BLUE" 1; led "$GREEN" 0; else led "$BLUE" 0; led "$GREEN" 1; fi
+		;;
+	*)
+		led "$BLUE" 1; led "$GREEN" 0
+		;;
+	esac
+}
+
+# 从近到远逐级分类: 网线 -> IP/拨号 -> 网关 -> 外网 -> DNS
+classify() {
+	if [ "$(cat /sys/class/net/wan/carrier 2>/dev/null)" != "1" ]; then
+		echo nolink; return
+	fi
+
+	st=$(ubus call network.interface.wan status 2>/dev/null)
+	if ! echo "$st" | grep -q '"ipv4-address"'; then
+		echo noip; return
+	fi
+
+	gw=$(ip route 2>/dev/null | awk '$1 == "default" { print $3; exit }')
+	[ -n "$gw" ] || { echo noip; return; }
+
+	ping -c 1 -W 2 -q "$gw" >/dev/null 2>&1 || { echo nogw; return; }
+	ping -c 1 -W 2 -q "$TARGET" >/dev/null 2>&1 || { echo noinet; return; }
+	nslookup www.baidu.com 127.0.0.1 >/dev/null 2>&1 || { echo noinet; return; }
+
+	echo ok
+}
 
 run() {
-	# 系统已进入用户态: 先蓝常亮, 再根据网络状况切换
-	state_blue_on
+	# 刚进用户态: 先蓝常亮 (系统 OK), 再按网络状态切
+	led "$BLUE" 1; led "$GREEN" 0; led "$RED" 0
 	sleep 2
 
 	state=init
 	fails=0
+	lastsig=""
 	while :; do
-		if ping -c 1 -W 2 -q "$TARGET" >/dev/null 2>&1; then
+		c=$(classify)
+
+		case "$state" in
+		init)
+			if [ "$c" = ok ]; then state=ok; else state="$c"; fi
 			fails=0
-			if [ "$state" != ok ]; then
-				state=ok
-				state_green_on
-				logger -t ledstate "network ok -> green solid"
+			;;
+		ok)
+			if [ "$c" = ok ]; then fails=0; else fails=1; state=flap; fi
+			;;
+		flap)
+			if [ "$c" = ok ]; then state=ok; fails=0
+			else
+				fails=$((fails + 1))
+				[ "$fails" -ge 3 ] && state="$c"
 			fi
-		else
-			case "$state" in
-				ok)
-					state=flap; fails=1
-					state_green_blink
-					logger -t ledstate "network flap -> green blink"
-					;;
-				flap)
-					fails=$((fails+1))
-					if [ $fails -ge 3 ]; then
-						state=down
-						state_blue_blink
-						logger -t ledstate "network down -> blue blink"
-					fi
-					;;
-				*)
-					if [ "$state" != down ]; then
-						state=down
-						state_blue_blink
-						logger -t ledstate "network unavailable -> blue blink"
-					fi
-					;;
-			esac
+			;;
+		*)
+			state="$c"
+			;;
+		esac
+
+		sig="$state/$c/$fails"
+		if [ "$sig" != "$lastsig" ]; then
+			logger -t ledstate "state=$state cause=$c fails=$fails" 2>/dev/null
+			lastsig="$sig"
 		fi
-		sleep 3
+
+		case "$state" in
+		ok)
+			led "$GREEN" 1; led "$BLUE" 0
+			sleep 3
+			;;
+		nolink)
+			led "$BLUE" 1; led "$GREEN" 0
+			sleep 3
+			;;
+		*)
+			n=0
+			while [ "$n" -lt 12 ]; do
+				paint "$state" "$n"
+				n=$((n + 1))
+				sleeptick
+			done
+			;;
+		esac
 	done
 }
 
@@ -406,6 +469,7 @@ stop() {
 case "$1" in
 	start) start ;;
 	stop) stop ;;
+	classify) classify ;;
 	*) run ;;
 esac
 LEDSCRIPT
@@ -714,3 +778,79 @@ return m
 WIFISET_CBI_EOF
 
 echo "v2.6 自适应组网 / 向导 文件写入完成"
+
+# ===== v2.7: LuCI 网络诊断页 =====
+mkdir -p package/base-files/files/usr/lib/lua/luci/view
+cat > package/base-files/files/usr/sbin/netdiag.sh << 'NETDIAG_EOF'
+#!/bin/sh
+# v2.7: 网络诊断报告 (给 LuCI「网络诊断」页显示)
+
+echo "== 生成时间 =="
+date
+echo
+echo "== WAN 物理链路 =="
+c=$(cat /sys/class/net/wan/carrier 2>/dev/null)
+case "$c" in
+	1) echo "WAN 网线: 已连接 (carrier=1)" ;;
+	0) echo "WAN 网线: 没插 / 无链路 (carrier=0)" ;;
+	*) echo "WAN carrier: 未知" ;;
+esac
+echo "WAN operstate: $(cat /sys/class/net/wan/operstate 2>/dev/null)"
+echo
+echo "== WAN 接口状态 (ubus) =="
+st=$(ubus call network.interface.wan status 2>/dev/null)
+echo "$st" | grep -E '"(up|pending|proto|device|l3_device)":' | head -12
+if echo "$st" | grep -q '"ipv4-address"'; then
+	echo "IPv4: 已获取"
+else
+	echo "IPv4: 未获取 (没拨上号 / 还没拿到地址)"
+fi
+echo
+echo "== 网关 / 外网 / DNS =="
+gw=$(ip route 2>/dev/null | awk '$1 == "default" { print $3; exit }')
+if [ -z "$gw" ]; then
+	echo "默认网关: 无"
+else
+	echo "默认网关: $gw"
+	if ping -c 1 -W 2 -q "$gw" >/dev/null 2>&1; then echo "ping 网关: 通"; else echo "ping 网关: 不通 (光猫/上级路由问题)"; fi
+	if ping -c 1 -W 2 -q 223.5.5.5 >/dev/null 2>&1; then echo "ping 223.5.5.5: 通"; else echo "ping 223.5.5.5: 不通 (可能欠费/上游故障)"; fi
+	if nslookup www.baidu.com 127.0.0.1 >/dev/null 2>&1; then echo "DNS 解析: 正常"; else echo "DNS 解析: 失败"; fi
+fi
+echo
+echo "== LED 判定 (ledstate classify) =="
+/usr/sbin/ledstate.sh classify
+echo
+echo "== 自适应组网 =="
+echo "meshrole 状态: $(cat /tmp/meshrole.state 2>/dev/null)"
+echo "LAN IP: $(uci -q get network.lan.ipaddr)"
+if command -v batctl >/dev/null 2>&1; then
+	echo "-- batman gateways --"
+	batctl meshif bat0 gwl 2>&1 | head -8
+	echo "-- batman neighbors --"
+	batctl meshif bat0 n 2>&1 | head -12
+fi
+NETDIAG_EOF
+chmod 755 package/base-files/files/usr/sbin/netdiag.sh
+cat > package/base-files/files/usr/lib/lua/luci/controller/netdiag.lua << 'NETDIAGCTL_EOF'
+module("luci.controller.netdiag", package.seeall)
+
+function index()
+	entry({"admin", "status", "netdiag"}, template("netdiag"), "网络诊断", 90).dependent = false
+end
+NETDIAGCTL_EOF
+cat > package/base-files/files/usr/lib/lua/luci/view/netdiag.htm << 'NETDIAGHTM_EOF'
+<%+header%>
+<h2 name="content">网络诊断</h2>
+<p>按「网线 → 拨号/IP → 网关 → 外网/DNS」逐级检查，和 LED 灯语对应（蓝常亮=没插网线，蓝慢闪=没拿到IP/没拨上号，蓝快闪=网关不通，蓝+绿快闪=外网或DNS不通）。</p>
+<pre><%=luci.sys.exec("/usr/sbin/netdiag.sh")%></pre>
+<%+footer%>
+NETDIAGHTM_EOF
+mkdir -p package/base-files/files/etc/uci-defaults
+cat > package/base-files/files/etc/uci-defaults/99_theme_override << 'THEMEOVR_EOF'
+#!/bin/sh
+# v2.7: iStoreOS 99_theme prefers argon -> force bootstrap (sorts after 99_theme)
+uci -q set luci.main.mediaurlbase='/luci-static/bootstrap'
+uci -q commit luci
+exit 0
+THEMEOVR_EOF
+chmod 755 package/base-files/files/etc/uci-defaults/99_theme_override
