@@ -389,6 +389,21 @@ exit 0
 RCLOCAL
 chmod +x package/base-files/files/etc/rc.local
 
+# ===== v2.4: 修复 overlay 挂载 —— /usr/sbin/mount_root 遮蔽了标准 /sbin/mount_root =====
+# iStoreOS 24.10 的 /etc/preinit: PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# /usr/sbin/mount_root 是 iStoreOS 的 ext4-overlay 版脚本: 从"启动盘第3分区"找 ext4 overlay,
+# 在 MTD/ramips 上 get_overlay_partition 失败后直接结束, 从不回落到标准 fstools /sbin/mount_root。
+# 结果: rootfs 一直只读 (overlay 没挂) -> v2.2 network 静默; v2.3 dropbear 无 hostkey 退出, SSH 22 不通。
+# 修法: 在 PATH 最前面的 /usr/local/sbin 放包装脚本, 转给标准 /sbin/mount_root (squashfs+jffs2 流程)。
+echo "写入 /usr/local/sbin/mount_root 包装 (使用标准 fstools mount_root)..."
+mkdir -p package/base-files/files/usr/local/sbin
+cat > package/base-files/files/usr/local/sbin/mount_root << 'MRWRAP'
+#!/bin/sh
+# iStoreOS 的 /usr/sbin/mount_root 只支持 ext4 数据分区, 在 MTD/ramips 上会失败。
+# 这里转给 fstools 提供的标准 /sbin/mount_root (squashfs + jffs2 rootfs_data)。
+exec /sbin/mount_root "$@"
+MRWRAP
+chmod +x package/base-files/files/usr/local/sbin/mount_root
 # ===== 显示最终配置摘要 =====
 echo "===== 配置摘要 ====="
 echo "目标平台: ramips/mt7621"
