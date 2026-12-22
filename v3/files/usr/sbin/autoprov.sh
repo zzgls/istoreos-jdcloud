@@ -112,11 +112,34 @@ install_theme() {
 	return 0
 }
 
+EXTRAS_DONE=/etc/jdcloud-v3/extras.done
+EXTRAS_URLS="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/quickstart-extras.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/quickstart-extras.tar.gz"
+
+# 首页/网络向导 = quickstart backend (locally built mipsel binary) + luci-app-quickstart + istorex
+# 服务/网络存储 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle, nfs)
+install_extras() {
+	[ -f "$EXTRAS_DONE" ] && return 0
+	if [ ! -x /usr/sbin/quickstart ]; then
+		for u in $EXTRAS_URLS; do
+			wget -q -O /tmp/quickstart-extras.tar.gz "$u" && break
+		done
+		[ -s /tmp/quickstart-extras.tar.gz ] || { $LOG "extras download failed"; return 1; }
+		tar -xzf /tmp/quickstart-extras.tar.gz -C / || return 1
+		rm -f /tmp/quickstart-extras.tar.gz
+	fi
+	apk add luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd nfs-kernel-server nfs-utils miniupnpd-nftables >/dev/null 2>&1
+	/etc/init.d/quickstart enable 2>/dev/null
+	/etc/init.d/quickstart start 2>/dev/null
+	touch "$EXTRAS_DONE"
+	$LOG "extras installed (quickstart/istorex + samba4/ttyd/ddns/upnp/wol/hd-idle/nfs)"
+	return 0
+}
+
 loop() {
 	while :; do
 		if online; then
 			if on_disk; then
-				install_istore && install_theme && exit 0
+				install_istore && install_theme && install_extras && exit 0
 			else
 				prepare_extroot && exit 0
 			fi
