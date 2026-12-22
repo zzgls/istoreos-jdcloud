@@ -1,0 +1,89 @@
+name: Build argon theme apk (official 25.12.5 SDK)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download OpenWrt 25.12.5 SDK
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sdk
+          curl -fL --retry 2 -o /tmp/sdk.tar.zst "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/openwrt-sdk-25.12.5-ramips-mt7621_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+          ls -lh /tmp/sdk.tar.zst
+          tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk
+          ls /tmp/sdk
+
+      - name: Checkout argon sources into SDK package dir
+        run: |
+          set -euo pipefail
+          cd /tmp/sdk/openwrt-sdk-*
+          echo "=== sdk dir ==="; ls
+          echo "=== feeds.conf.default ==="; cat feeds.conf.default 2>/dev/null | head -20 || true
+          mkdir -p package/argon
+          cd package/argon
+          git init luci-theme-argon
+          git -C luci-theme-argon remote add origin https://github.com/jjm2473/luci-theme-argon.git
+          git -C luci-theme-argon fetch --depth 1 origin 138463ca22a19b2007e8ad1303ed6b199f3edb94
+          git -C luci-theme-argon checkout -q FETCH_HEAD
+          rm -rf luci-theme-argon/.git
+          git init luci-app-argon-config
+          git -C luci-app-argon-config remote add origin https://github.com/jjm2473/luci-app-argon-config.git
+          git -C luci-app-argon-config fetch --depth 1 origin 7efc088a060030a9b7ed8a53f4f22af488cf0f6c
+          git -C luci-app-argon-config checkout -q FETCH_HEAD
+          rm -rf luci-app-argon-config/.git
+          ls -la
+
+      - name: Prepare feeds
+        run: |
+          set -euo pipefail
+          cd /tmp/sdk/openwrt-sdk-*
+          if [ -f feeds.conf.default ]; then
+            ./scripts/feeds update -a 2>&1 | tail -5
+            ./scripts/feeds install -a 2>&1 | tail -5
+          fi
+          echo "=== feeds dirs ==="; ls feeds 2>/dev/null | head
+          ls feeds/luci/luci.mk 2>/dev/null || true
+
+      - name: Compile theme via SDK
+        run: |
+          set -euo pipefail
+          cd /tmp/sdk/openwrt-sdk-*
+          make package/luci-theme-argon/compile V=s -j$(nproc) 2>&1 | tail -60
+          echo "=== after theme compile ==="
+          ls -lh bin/packages/*/*/luci-theme-argon* 2>/dev/null | tail -5 || true
+          echo "=== ipkg-install ==="
+          find build_dir -maxdepth 4 -type d -iname '*argon*' | head -10
+          find build_dir -maxdepth 4 -type d -name 'ipkg-install' | head -5
+
+      - name: Compile argon-config via SDK
+        run: |
+          set -euo pipefail
+          cd /tmp/sdk/openwrt-sdk-*
+          make package/luci-app-argon-config/compile V=s -j$(nproc) 2>&1 | tail -40 || true
+          echo "=== after config compile ==="
+          ls -lh bin/packages/*/*/luci-app-argon-config* 2>/dev/null | tail -5 || true
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          cd /tmp/sdk/openwrt-sdk-*
+          mkdir -p /tmp/argon-out
+          find bin/packages -type f -iname '*argon*' -exec cp {} /tmp/argon-out/ \; 2>/dev/null || true
+          # also tar the installed file trees (ipkg-install) if present
+          for d in $(find build_dir -maxdepth 5 -type d -name 'ipkg-install' 2>/dev/null); do
+            echo "ipkg-install dir: $d"
+            tar -cf "/tmp/argon-out/ipkg-$(basename $(dirname $d)).tar" -C "$d" . 2>/dev/null || true
+          done
+          ls -l /tmp/argon-out
+          cd /tmp/argon-out && (sha256sum * > sha256sums.txt 2>/dev/null || true) && cat sha256sums.txt || true
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: argon-theme-apk
+          path: /tmp/argon-out/*
