@@ -1,0 +1,5 @@
+<%+header%>
+<h2 name="content">网络诊断</h2>
+<p>按「网线 → 拨号/IP → 网关 → 外网/DNS」逐级检查，和 LED 灯语对应（蓝常亮=没插网线，蓝慢闪=没拿到IP/没拨上号，蓝快闪=网关不通，蓝+绿快闪=外网或DNS不通）。</p>
+<pre><%=luci.sys.exec("/usr/sbin/netdiag.sh")%></pre>
+<%+footer%>
