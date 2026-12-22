@@ -10,6 +10,17 @@ DONE=/etc/jdcloud-v3/istore.done
 FORCE=/tmp/force-online
 DATA=/dev/mmcblk0p4
 
+# auto-detect any ext4 partition on any mmcblk device (TF card may be mmcblk0 or mmcblk1,
+# partition may be p1..pN).  block info format: /dev/mmcblk0p4: UUID="..." TYPE="ext4"
+find_data() {
+	for p in $(block info 2>/dev/null | sed -n 's/^\(\/dev\/mmcblk[0-9][0-9]*p[0-9][0-9]*\):.*TYPE="ext4".*/\1/p'); do
+		[ -b "$p" ] || continue
+		DATA="$p"
+		return 0
+	done
+	return 1
+}
+
 online() {
 	[ -f "$FORCE" ] && return 0
 	# gateway -> public IP (223.5.5.5) reachable by ping
@@ -21,6 +32,7 @@ on_disk() {
 }
 
 prepare_extroot() {
+	find_data || return 1
 	[ -b "$DATA" ] || return 1
 	mkdir -p /mnt/data
 	mountpoint -q /mnt/data || mount -t ext4 "$DATA" /mnt/data 2>/dev/null || return 1
