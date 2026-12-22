@@ -1,0 +1,16 @@
+#!/bin/sh
+# v3.0: official OpenWrt 25.12.5 first-boot setup for JDCloud RE-CP-02
+# Applies the baked network/wireless config after config_generate.
+[ -f /etc/jdcloud-v3/network ] && cp /etc/jdcloud-v3/network /etc/config/network
+[ -f /etc/jdcloud-v3/wireless ] && cp /etc/jdcloud-v3/wireless /etc/config/wireless
+
+# system settings
+uci -q set system.@system[0].hostname='OpenWrt-RE-CP-02'
+uci -q set system.@system[0].timezone='CST-8'
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+uci -q set system.@system[0].ttylogin='0'
+
+# make our scripts executable (git checkout may not preserve modes)
+chmod 755 /etc/rc.local /usr/sbin/ledstate.sh /usr/sbin/meshrole.sh /usr/sbin/netdiag.sh 2>/dev/null
+
+exit 0
