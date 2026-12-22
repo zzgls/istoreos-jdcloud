@@ -1,0 +1,45 @@
+name: Build OpenWrt v3.0 (official 25.12.5) for JDCloud RE-CP-02
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download official OpenWrt 25.12.5 ImageBuilder
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ib
+          curl -fL --retry 3 -o /tmp/ib/ib.tar.zst \
+            "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/openwrt-imagebuilder-25.12.5-ramips-mt7621.Linux-x86_64.tar.zst"
+          ls -lh /tmp/ib/ib.tar.zst
+          tar --zstd -xf /tmp/ib/ib.tar.zst -C /tmp/ib
+          ls /tmp/ib
+
+      - name: Build v3.0 image
+        run: |
+          set -euo pipefail
+          cd /tmp/ib/openwrt-imagebuilder-25.12.5-ramips-mt7621.Linux-x86_64
+          find "$GITHUB_WORKSPACE/v3/files" -type f -exec chmod 644 {} +
+          chmod 755 "$GITHUB_WORKSPACE/v3/files/etc/rc.local" "$GITHUB_WORKSPACE/v3/files/usr/sbin/"*.sh
+          PKGS="luci luci-compat luci-theme-bootstrap luci-i18n-base-zh-cn luci-app-firewall luci-i18n-firewall-zh-cn luci-proto-ppp luci-proto-ipv6 luci-proto-batman-adv luci-app-package-manager luci-i18n-package-manager-zh-cn wpad-mbedtls -wpad-basic-mbedtls kmod-batman-adv batctl-default kmod-sdhci-mt7620 -kmod-mmc-mtk kmod-fs-ext4 kmod-fs-vfat block-mount e2fsprogs kmod-usb-storage kmod-usb2 tar mount-utils libuci-lua curl"
+          make image PROFILE=jdcloud_re-cp-02 PACKAGES="$PKGS" FILES="$GITHUB_WORKSPACE/v3/files" 2>&1 | tee build.log | tail -30
+          echo "=== outputs ==="
+          ls -lh bin/targets/ramips/mt7621/
+          sha256sum bin/targets/ramips/mt7621/*squashfs-sysupgrade.bin
+          echo "=== build log tail ==="
+          tail -5 build.log
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-v3.0-jdcloud
+          path: |
+            /tmp/ib/openwrt-imagebuilder-25.12.5-ramips-mt7621.Linux-x86_64/bin/targets/ramips/mt7621/*sysupgrade.bin
+            /tmp/ib/openwrt-imagebuilder-25.12.5-ramips-mt7621.Linux-x86_64/bin/targets/ramips/mt7621/*.manifest
+            /tmp/ib/openwrt-imagebuilder-25.12.5-ramips-mt7621.Linux-x86_64/build.log
