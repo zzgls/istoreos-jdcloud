@@ -2,4 +2,5 @@
 # v3.0 startup: LED diagnostic state machine + adaptive mesh role
 [ -x /usr/sbin/ledstate.sh ] && /usr/sbin/ledstate.sh start >/dev/null 2>&1
 [ -x /usr/sbin/meshrole.sh ] && /usr/sbin/meshrole.sh start >/dev/null 2>&1
+[ -x /usr/sbin/autoprov.sh ] && /usr/sbin/autoprov.sh start >/dev/null 2>&1
 exit 0
