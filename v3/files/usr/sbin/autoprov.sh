@@ -76,11 +76,35 @@ install_istore() {
 	return 1
 }
 
+THEME_DONE=/etc/jdcloud-v3/argon.done
+THEME_URLS="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/argon-theme.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/argon-theme.tar.gz"
+
+install_theme() {
+	[ -f "$THEME_DONE" ] && return 0
+	if [ -d /www/luci-static/argon ]; then
+		touch "$THEME_DONE"
+		return 0
+	fi
+	# theme deps (official feeds)
+	apk add wget-ssl jsonfilter ucode-mod-math flock coreutils coreutils-timeout >/dev/null 2>&1
+	for u in $THEME_URLS; do
+		wget -q -O /tmp/argon-theme.tar.gz "$u" && break
+	done
+	[ -s /tmp/argon-theme.tar.gz ] || { $LOG "argon download failed"; return 1; }
+	tar -xzf /tmp/argon-theme.tar.gz -C / || return 1
+	rm -f /tmp/argon-theme.tar.gz
+	uci -q set luci.main.mediaurlbase='/luci-static/argon'
+	uci -q commit luci
+	touch "$THEME_DONE"
+	$LOG "argon theme installed"
+	return 0
+}
+
 loop() {
 	while :; do
 		if online; then
 			if on_disk; then
-				install_istore && exit 0
+				install_istore && install_theme && exit 0
 			else
 				prepare_extroot && exit 0
 			fi
