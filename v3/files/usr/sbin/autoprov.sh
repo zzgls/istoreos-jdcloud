@@ -24,6 +24,8 @@ prepare_extroot() {
 	[ -b "$DATA" ] || return 1
 	mkdir -p /mnt/data
 	mountpoint -q /mnt/data || mount -t ext4 "$DATA" /mnt/data 2>/dev/null || return 1
+	# discard any previous extroot content (so a factory reset also resets extras)
+	rm -rf /mnt/data/upper /mnt/data/work
 	# copy the current flash overlay into the disk partition
 	cp -a /overlay/. /mnt/data/ 2>/dev/null || return 1
 	sync
