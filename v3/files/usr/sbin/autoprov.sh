@@ -1,0 +1,101 @@
+#!/bin/sh
+# v3.1 autoprov: detect internet + external storage (eMMC p4 ext4):
+#   1) extroot: move /overlay onto the eMMC (ext4)  -> reboot
+#   2) after reboot: install iStore (apk) automatically
+# Runs from /etc/rc.local in background; loops every 30s until success.
+# Test hook: create /tmp/force-online to skip the internet ping check.
+
+LOG="logger -t autoprov"
+DONE=/etc/jdcloud-v3/istore.done
+FORCE=/tmp/force-online
+DATA=/dev/mmcblk0p4
+
+online() {
+	[ -f "$FORCE" ] && return 0
+	# gateway -> public IP (223.5.5.5) reachable by ping
+	ping -c 1 -W 2 -q 223.5.5.5 >/dev/null 2>&1
+}
+
+on_disk() {
+	grep -q ' /overlay ext4 ' /proc/mounts 2>/dev/null
+}
+
+prepare_extroot() {
+	[ -b "$DATA" ] || return 1
+	mkdir -p /mnt/data
+	mountpoint -q /mnt/data || mount -t ext4 "$DATA" /mnt/data 2>/dev/null || return 1
+	# copy the current flash overlay into the disk partition
+	cp -a /overlay/. /mnt/data/ 2>/dev/null || return 1
+	sync
+	idx=$(uci show fstab 2>/dev/null | grep "target='/mnt/mmcblk0p4'" | head -1 | cut -d. -f2 | cut -d= -f1)
+	if [ -z "$idx" ]; then
+		uci -q add fstab mount
+		idx=$(uci show fstab 2>/dev/null | grep '\.@mount\[[0-9]*\]=mount' | tail -1 | cut -d. -f2 | cut -d= -f1)
+	fi
+	if [ -n "$idx" ]; then
+		uci -q delete fstab.$idx.uuid
+		uci -q set fstab.$idx.target='/overlay'
+		uci -q set fstab.$idx.device="$DATA"
+		uci -q set fstab.$idx.fstype='ext4'
+		uci -q set fstab.$idx.options='rw,noatime'
+		uci -q set fstab.$idx.enabled='1'
+		uci -q commit fstab
+	else
+		return 1
+	fi
+	sync
+	$LOG "extroot prepared on $DATA -> rebooting"
+	sleep 1
+	reboot
+	return 0
+}
+
+install_istore() {
+	[ -f "$DONE" ] && return 0
+	if apk info -e luci-app-store >/dev/null 2>&1; then
+		touch "$DONE"
+		return 0
+	fi
+	# iStore apk repo signing key
+	if [ ! -s /etc/apk/keys/istore-apk.pem ]; then
+		wget -q -O /etc/apk/keys/istore-apk.pem https://istore.istoreos.com/repo-apk/istore-apk.pem || return 1
+	fi
+	# iStore apk repo
+	grep -q 'repo-apk/all/store/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \
+		echo 'https://istore.istoreos.com/repo-apk/all/store/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
+	apk update >/dev/null 2>&1
+	apk add luci-app-store luci-lib-taskd luci-lib-xterm taskd >/dev/null 2>&1
+	if apk info -e luci-app-store >/dev/null 2>&1; then
+		touch "$DONE"
+		$LOG "iStore installed (apk)"
+		return 0
+	fi
+	$LOG "iStore install failed (will retry)"
+	return 1
+}
+
+loop() {
+	while :; do
+		if online; then
+			if on_disk; then
+				install_istore && exit 0
+			else
+				prepare_extroot && exit 0
+			fi
+		fi
+		sleep 30
+	done
+}
+
+case "$1" in
+	start)
+		[ -f /var/run/autoprov.pid ] && kill -0 "$(cat /var/run/autoprov.pid 2>/dev/null)" 2>/dev/null && exit 0
+		loop >/dev/null 2>&1 &
+		echo $! > /var/run/autoprov.pid
+		;;
+	stop)
+		[ -f /var/run/autoprov.pid ] && kill "$(cat /var/run/autoprov.pid 2>/dev/null)" 2>/dev/null
+		rm -f /var/run/autoprov.pid
+		;;
+	*)	loop ;;
+esac
