@@ -1,0 +1,39 @@
+name: Build quickstart mipsle
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+
+      - name: Clone quickstart source
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/istoreos/quickstart.git /tmp/qs
+          cd /tmp/qs
+          git log -1 --oneline || true
+          ls
+          cat backend/go.mod | head -5
+
+      - name: Build for mipsle (softfloat)
+        run: |
+          set -euo pipefail
+          cd /tmp/qs/backend
+          go version
+          CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
+            go build -a -trimpath -buildvcs=false -ldflags '-s -w' \
+            -o /tmp/quickstart.mipsle ./cmd/backend
+          ls -l /tmp/quickstart.mipsle
+          file /tmp/quickstart.mipsle || true
+          sha256sum /tmp/quickstart.mipsle
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: quickstart-mipsle
+          path: /tmp/quickstart.mipsle
