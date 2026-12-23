@@ -1,4 +1,4 @@
-name: Build docker mipsle (hack: allow mipsel)
+name: Build docker mipsle hack allow mipsel
 
 on:
   workflow_dispatch:
