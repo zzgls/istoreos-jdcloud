@@ -140,6 +140,11 @@ install_extras() {
 	/etc/init.d/ddnsto enable 2>/dev/null
 	apk add libstdcpp >/dev/null 2>&1
 	/etc/init.d/mergerfs enable 2>/dev/null
+	apk add kmod-ipt-conntrack >/dev/null 2>&1
+	[ -f /usr/share/jdcloud-v3/apks/kmod-oaf.apk ] && apk add --allow-untrusted /usr/share/jdcloud-v3/apks/kmod-oaf.apk /usr/share/jdcloud-v3/apks/appfilter.apk >/dev/null 2>&1
+	/etc/init.d/appfilter enable 2>/dev/null
+	/etc/init.d/appfilter start 2>/dev/null
+	modprobe oaf 2>/dev/null
 	/etc/init.d/unishare enable 2>/dev/null
 	/etc/init.d/unishare start 2>/dev/null
 	/etc/init.d/webdav2 enable 2>/dev/null
