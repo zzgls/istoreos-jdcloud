@@ -47,12 +47,28 @@ jobs:
           make defconfig 2>&1 | tail -5 || true
           grep -E 'CONFIG_PACKAGE_(docker|dockerd|containerd|runc|tini)=' .config | head -10 || true
 
+      - name: Prepare dockerd source and patch mips type issues
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          cd "$SDK"
+          (make package/feeds/packages/dockerd/prepare V=s -j$(nproc) 2>&1 | tail -3) || true
+          f=build_dir/target-mipsel_24kc_musl/dockerd-27.3.1/vendor/github.com/moby/buildkit/snapshot/diffapply_linux.go
+          if [ -f "$f" ]; then
+            sed -i 's/dev: stat.Dev,/dev: uint64(stat.Dev),/' "$f"
+            sed -i 's/Rdev: unix.Mkdev(0, 0),/Rdev: uint32(unix.Mkdev(0, 0)),/' "$f"
+            grep -n 'uint64(stat.Dev)\|uint32(unix.Mkdev' "$f" | head -4 || true
+          else
+            echo "file not found: $f"
+            ls build_dir/target-mipsel_24kc_musl/ | head
+          fi
+
       - name: Build docker packages
         run: |
           set -euo pipefail
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           cd "$SDK"
-          for p in tini runc containerd dockerd docker; do
+          for p in dockerd docker containerd runc tini; do
             echo "##### build $p"
             (make package/feeds/packages/$p/compile V=s -j$(nproc) 2>&1 | tail -25) || true
           done
