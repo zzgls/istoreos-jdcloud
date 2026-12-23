@@ -55,9 +55,14 @@ jobs:
           (make package/feeds/packages/dockerd/prepare V=s -j$(nproc) 2>&1 | tail -3) || true
           f=build_dir/target-mipsel_24kc_musl/dockerd-27.3.1/vendor/github.com/moby/buildkit/snapshot/diffapply_linux.go
           if [ -f "$f" ]; then
+            cp "$f" /tmp/diffapply.orig
             sed -i 's/dev: stat.Dev,/dev: uint64(stat.Dev),/' "$f"
             sed -i 's/Rdev: unix.Mkdev(0, 0),/Rdev: uint32(unix.Mkdev(0, 0)),/' "$f"
             grep -n 'uint64(stat.Dev)\|uint32(unix.Mkdev' "$f" | head -4 || true
+            mkdir -p feeds/packages/utils/dockerd/patches
+            { echo '--- a/vendor/github.com/moby/buildkit/snapshot/diffapply_linux.go'; echo '+++ b/vendor/github.com/moby/buildkit/snapshot/diffapply_linux.go'; diff -u /tmp/diffapply.orig "$f" | tail -n +3; } > feeds/packages/utils/dockerd/patches/999-fix-mips-stat-types.patch || true
+            cp /tmp/diffapply.orig "$f"
+            echo "=== patch file ==="; cat feeds/packages/utils/dockerd/patches/999-fix-mips-stat-types.patch
           else
             echo "file not found: $f"
             ls build_dir/target-mipsel_24kc_musl/ | head
