@@ -138,6 +138,8 @@ install_extras() {
 	/etc/init.d/nfs enable 2>/dev/null
 	[ -x /usr/sbin/ddnstod ] && ln -sf ddnstod /usr/sbin/ddnsto
 	/etc/init.d/ddnsto enable 2>/dev/null
+	apk add libstdcpp >/dev/null 2>&1
+	/etc/init.d/mergerfs enable 2>/dev/null
 	/etc/init.d/unishare enable 2>/dev/null
 	/etc/init.d/unishare start 2>/dev/null
 	/etc/init.d/webdav2 enable 2>/dev/null
