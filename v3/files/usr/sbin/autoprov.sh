@@ -186,6 +186,7 @@ install_docker() {
 	apk add libseccomp >/dev/null 2>&1
 	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/tini.apk /usr/share/jdcloud-v3/docker-apks/runc.apk /usr/share/jdcloud-v3/docker-apks/containerd.apk /usr/share/jdcloud-v3/docker-apks/docker.apk >/dev/null 2>&1
 	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/dockerd-27.3.1-r2.apk >/dev/null 2>&1
+	chmod 755 /usr/bin/dockerd /usr/bin/docker-proxy 2>/dev/null
 	grep -q 'repo-apk/all/meta/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || echo 'https://istore.istoreos.com/repo-apk/all/meta/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
 	apk update >/dev/null 2>&1
 	apk add luci-app-dockergo >/dev/null 2>&1
