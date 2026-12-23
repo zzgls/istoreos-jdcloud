@@ -44,6 +44,10 @@ jobs:
           make defconfig 2>&1 | tail -20 || true
           grep -E 'OAF|appfilter' .config | head -10 || true
           (make package/oaf/compile V=s -j$(nproc) 2>&1 | tail -40) || true
+          (make package/appfilter/compile V=s -j$(nproc) 2>&1 | tail -40) || true
+          (make package/luci-app-oaf/compile V=s -j$(nproc) 2>&1 | tail -20) || true
+          echo '=== after all compile ==='
+          find bin -type f -iname '*.apk' | grep -Ei 'oaf|appfilter' | head -10 || true
           echo "=== after oaf compile ==="
           find bin -name '*oaf*.apk' -o -name 'kmod-oaf*' 2>/dev/null | head -10
           ls build_dir/target-*/linux-*/ 2>/dev/null | head -40 || true
