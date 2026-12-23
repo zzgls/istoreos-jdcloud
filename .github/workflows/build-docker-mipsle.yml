@@ -96,6 +96,10 @@ jobs:
           find "$SDK/bin" -type f -iname '*.apk' | grep -Ei 'docker|containerd|runc|tini' | while read f; do cp "$f" /tmp/dk-out/; done 2>/dev/null || true
           BD="$SDK/build_dir/target-mipsel_24kc_musl/dockerd-27.3.1"
           echo '=== BD listing ==='; ls -la "$BD" | head -50 || true
+          echo '=== bundles bin ==='; ls -l "$BD/bundles/binary-daemon/" 2>/dev/null | head -20 || true
+          cp "$BD/bundles/binary-daemon/dockerd" /tmp/dk-out/ 2>/dev/null || true
+          cp "$BD/bundles/binary-daemon/docker-proxy" /tmp/dk-out/ 2>/dev/null || true
+          tar -czf /tmp/dk-out/dockerd-bundles.tar.gz -C "$BD" bundles 2>/dev/null || true
           echo '=== .pkgdir ==='; ls -la "$BD/.pkgdir" 2>/dev/null | head -30 || true
           echo '=== bin packages ==='; ls -la "$SDK/bin/packages/mipsel_24kc/packages/" | tail -30 || true
           echo '=== config ==='; grep -E 'CONFIG_PACKAGE_dockerd' "$SDK/.config" | head -3 || true
