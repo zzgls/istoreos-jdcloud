@@ -115,8 +115,8 @@ install_theme() {
 EXTRAS_DONE=/etc/jdcloud-v3/extras.done
 EXTRAS_URLS="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/quickstart-extras.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/quickstart-extras.tar.gz"
 
-# 首页/网络向导 = quickstart backend (locally built mipsel binary) + luci-app-quickstart + istorex
-# 服务/网络存储 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle, nfs)
+# 棣栭〉/缃戠粶鍚戝 = quickstart backend (locally built mipsel binary) + luci-app-quickstart + istorex
+# 鏈嶅姟/缃戠粶瀛樺偍 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle, nfs)
 install_extras() {
 	[ -f "$EXTRAS_DONE" ] && return 0
 	if [ ! -x /usr/sbin/quickstart ]; then
@@ -136,6 +136,8 @@ install_extras() {
 	apk add kmod-fs-cifs cifsmount nfs-kernel-server-utils >/dev/null 2>&1
 	/etc/init.d/cifs enable 2>/dev/null
 	/etc/init.d/nfs enable 2>/dev/null
+	[ -x /usr/sbin/ddnstod ] && ln -sf ddnstod /usr/sbin/ddnsto
+	/etc/init.d/ddnsto enable 2>/dev/null
 	/etc/init.d/unishare enable 2>/dev/null
 	/etc/init.d/unishare start 2>/dev/null
 	/etc/init.d/webdav2 enable 2>/dev/null
