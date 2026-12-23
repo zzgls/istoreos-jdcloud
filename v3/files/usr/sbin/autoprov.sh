@@ -165,6 +165,7 @@ DOCKER_DONE=/etc/jdcloud-v3/docker.done
 DOCKER_URLS="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-1.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-1.tar.gz"
 DOCKER_URLS2="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-2.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-2.tar.gz"
 DOCKER_URLS3="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-3.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-3.tar.gz"
+DOCKER_URLS4="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-4.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-4.tar.gz"
 
 # docker (dockerd/docker-proxy mipsle self-built + containerd/runc/tini/docker apks),
 # data_root on ext4 (/overlay/docker-root) for overlay2, iptables off (25.12 has no iptables pkg)
@@ -174,14 +175,20 @@ install_docker() {
 		for u in $DOCKER_URLS; do wget -q -O /tmp/docker-extras-1.tar.gz "$u" && break; done
 		for u in $DOCKER_URLS2; do wget -q -O /tmp/docker-extras-2.tar.gz "$u" && break; done
 		for u in $DOCKER_URLS3; do wget -q -O /tmp/docker-extras-3.tar.gz "$u" && break; done
-		[ -s /tmp/docker-extras-1.tar.gz ] && [ -s /tmp/docker-extras-2.tar.gz ] && [ -s /tmp/docker-extras-3.tar.gz ] || { $LOG "docker download failed"; return 1; }
+		for u in $DOCKER_URLS4; do wget -q -O /tmp/docker-extras-4.tar.gz "$u" && break; done
+		[ -s /tmp/docker-extras-1.tar.gz ] && [ -s /tmp/docker-extras-2.tar.gz ] && [ -s /tmp/docker-extras-3.tar.gz ] && [ -s /tmp/docker-extras-4.tar.gz ] || { $LOG "docker download failed"; return 1; }
 		tar -xzf /tmp/docker-extras-1.tar.gz -C / || return 1
 		tar -xzf /tmp/docker-extras-2.tar.gz -C / || return 1
 		tar -xzf /tmp/docker-extras-3.tar.gz -C / || return 1
+		tar -xzf /tmp/docker-extras-4.tar.gz -C / || return 1
 		rm -f /tmp/docker-extras-*.tar.gz
 	fi
 	apk add libseccomp >/dev/null 2>&1
 	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/tini.apk /usr/share/jdcloud-v3/docker-apks/runc.apk /usr/share/jdcloud-v3/docker-apks/containerd.apk /usr/share/jdcloud-v3/docker-apks/docker.apk >/dev/null 2>&1
+	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/dockerd-27.3.1-r2.apk >/dev/null 2>&1
+	grep -q 'repo-apk/all/meta/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || echo 'https://istore.istoreos.com/repo-apk/all/meta/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
+	apk update >/dev/null 2>&1
+	apk add luci-app-dockergo >/dev/null 2>&1
 	uci -q set dockerd.globals.data_root='/overlay/docker-root'
 	uci -q set dockerd.globals.iptables='0'
 	uci -q commit dockerd
