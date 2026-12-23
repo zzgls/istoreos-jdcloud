@@ -46,6 +46,11 @@ jobs:
           printf '%s\n' CONFIG_PACKAGE_docker=y CONFIG_PACKAGE_dockerd=y CONFIG_PACKAGE_containerd=y CONFIG_PACKAGE_runc=y CONFIG_PACKAGE_tini=y >> .config
           make defconfig 2>&1 | tail -5 || true
           grep -E 'CONFIG_PACKAGE_(docker|dockerd|containerd|runc|tini)=' .config | head -10 || true
+          echo "=== dep states ==="
+          for s in dockerd kmod-ipt-nat kmod-ipt-physdev kmod-nf-ipvs kmod-veth kmod-ipt-nat6 iptables iptables-mod-extra ip6tables libseccomp uci-firewall tini containerd ca-certificates; do grep -E "^CONFIG_PACKAGE_${s}=" .config | head -1 || echo "NOLINE: $s"; done
+          sed -i 's/^# CONFIG_PACKAGE_dockerd is not set.*/CONFIG_PACKAGE_dockerd=y/' .config
+          grep -q '^CONFIG_PACKAGE_dockerd=y' .config || echo 'CONFIG_PACKAGE_dockerd=y' >> .config
+          echo "=== after force ==="; grep -E '^CONFIG_PACKAGE_dockerd' .config || true
 
       - name: Prepare dockerd source and patch mips type issues
         run: |
@@ -73,7 +78,7 @@ jobs:
           set -euo pipefail
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           cd "$SDK"
-          for p in dockerd docker containerd runc tini; do
+          for p in dockerd; do
             echo "##### build $p"
             (make package/feeds/packages/$p/compile V=s -j$(nproc) 2>&1 | tail -25) || true
           done
