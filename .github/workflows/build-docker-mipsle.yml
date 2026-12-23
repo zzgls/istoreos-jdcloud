@@ -92,12 +92,13 @@ jobs:
           mkdir -p /tmp/dk-out
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           find "$SDK/bin" -type f -iname '*.apk' | grep -Ei 'docker|containerd|runc|tini' | while read f; do cp "$f" /tmp/dk-out/; done 2>/dev/null || true
-          ST="$SDK/staging_dir/target-mipsel_24kc_musl"
-          echo "=== dockerd staging list ==="
-          cat "$ST/packages/dockerd.list" 2>/dev/null | head -30 || true
-          if [ -f "$ST/packages/dockerd.list" ]; then tar -czf /tmp/dk-out/dockerd-staging.tar.gz -C "$ST" $(cat "$ST/packages/dockerd.list") || true; fi
+          BD="$SDK/build_dir/target-mipsel_24kc_musl/dockerd-27.3.1"
+          ls -l "$BD/bundles/binary-daemon/" 2>/dev/null | head -20 || true
+          cp "$BD/bundles/binary-daemon/dockerd" /tmp/dk-out/ 2>/dev/null || true
+          cp "$BD/bundles/binary-daemon/docker-proxy" /tmp/dk-out/ 2>/dev/null || true
+          tar -czf /tmp/dk-out/dockerd-files.tar.gz -C "$SDK/feeds/packages/utils/dockerd" files 2>/dev/null || true
+          tar -tzf /tmp/dk-out/dockerd-files.tar.gz | head -20 || true
           ls -l /tmp/dk-out | head -20
-          tar -tzf /tmp/dk-out/dockerd-staging.tar.gz | head -20 || true
 
       - uses: actions/upload-artifact@v4
         if: always()
