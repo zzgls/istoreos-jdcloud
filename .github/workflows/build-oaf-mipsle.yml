@@ -14,9 +14,16 @@ jobs:
           curl -fL --retry 2 -o /tmp/sdk.tar.zst "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/openwrt-sdk-25.12.5-ramips-mt7621_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
           tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
-          ls "$SDK" | head -30
-          ls "$SDK"/feeds 2>/dev/null | head || true
-          cat "$SDK"/feeds.conf.default 2>/dev/null | head -20 || true
+          ls "$SDK" | head -20
+
+      - name: Update base feed (for libubox/libubus/libuci)
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          cd "$SDK"
+          ./scripts/feeds update base 2>&1 | tail -3
+          ./scripts/feeds install -a -p base 2>&1 | tail -3
+          ls feeds/base | head -20
 
       - name: Get OpenAppFilter source
         run: |
@@ -25,32 +32,25 @@ jobs:
           curl -fL -o oaf.zip https://codeload.github.com/jjm2473/OpenAppFilter/zip/refs/heads/dev7
           unzip -q oaf.zip
           SRC=$(ls -d /tmp/OpenAppFilter-*)
-          echo "SRC=$SRC"
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           cp -r "$SRC/oaf" "$SDK/package/oaf"
           cp -r "$SRC/open-app-filter" "$SDK/package/open-app-filter"
           cp -r "$SRC/luci-app-oaf" "$SDK/package/luci-app-oaf"
-          ls "$SDK/package" | head -30
 
-      - name: Defconfig and try build
+      - name: Defconfig and build
         run: |
           set -euo pipefail
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           cd "$SDK"
-          make defconfig 2>&1 | tail -20 || true
+          make defconfig 2>&1 | tail -5 || true
           echo "CONFIG_PACKAGE_kmod-oaf=y" >> .config
           echo "CONFIG_PACKAGE_appfilter=y" >> .config
-          echo "CONFIG_PACKAGE_luci-app-oaf=y" >> .config
-          make defconfig 2>&1 | tail -20 || true
-          grep -E 'OAF|appfilter' .config | head -10 || true
-          (make package/oaf/compile V=s -j$(nproc) 2>&1 | tail -40) || true
-          (make package/open-app-filter/compile V=s -j$(nproc) 2>&1 | tail -40) || true
-          (make package/luci-app-oaf/compile V=s -j$(nproc) 2>&1 | tail -20) || true
-          echo '=== after all compile ==='
+          make defconfig 2>&1 | tail -5 || true
+          grep -E 'appfilter|OAF' .config | head -5 || true
+          (make package/oaf/compile V=s -j$(nproc) 2>&1 | tail -15) || true
+          (make package/open-app-filter/compile V=s -j$(nproc) 2>&1 | tail -30) || true
+          echo "=== candidates ==="
           find bin -type f -iname '*.apk' | grep -Ei 'oaf|appfilter' | head -10 || true
-          echo "=== after oaf compile ==="
-          find bin -name '*oaf*.apk' -o -name 'kmod-oaf*' 2>/dev/null | head -10
-          ls build_dir/target-*/linux-*/ 2>/dev/null | head -40 || true
 
       - name: Collect artifacts
         if: always()
@@ -58,8 +58,7 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/oaf-out
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
-          find "$SDK/bin" -type f -iname '*oaf*' -exec cp {} /tmp/oaf-out/ \; 2>/dev/null || true
-          find "$SDK/build_dir" -maxdepth 5 -type f \( -name '*.ko' -o -name 'oafd' \) -exec cp {} /tmp/oaf-out/ \; 2>/dev/null || true
+          find "$SDK/bin" -type f \( -iname '*oaf*' -o -iname '*appfilter*' \) -exec cp {} /tmp/oaf-out/ \; 2>/dev/null || true
           ls -l /tmp/oaf-out | head -20
 
       - uses: actions/upload-artifact@v4
