@@ -29,9 +29,13 @@ jobs:
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           cd "$SDK"
           for f in feeds/packages/utils/docker/Makefile feeds/packages/utils/dockerd/Makefile feeds/packages/utils/containerd/Makefile feeds/packages/utils/runc/Makefile feeds/packages/utils/tini/Makefile; do
-            [ -f "$f" ] && sed -i 's/ filter-out mips mips64 mipsel mips64el,/,/' "$f"
-            [ -f "$f" ] && echo "== $f" && grep -n 'ARCH_DEPENDS' "$f" | head -2
+            if [ -f "$f" ]; then
+              sed -i 's/ filter-out mips mips64 mipsel mips64el,/,/' "$f" || true
+              echo "== $f"
+              grep -n 'ARCH_DEPENDS' "$f" | head -2 || true
+            fi
           done
+          true
 
       - name: Configure
         run: |
