@@ -1,0 +1,57 @@
+name: Build dockerd apk wrapper mipsle
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download SDK
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sdk
+          curl -fL --retry 2 -o /tmp/sdk.tar.zst "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/openwrt-sdk-25.12.5-ramips-mt7621_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+          tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk
+          ls /tmp/sdk/openwrt-sdk-*/staging_dir/host/bin/apk
+
+      - name: Get docker-extras-1 files
+        run: |
+          set -euo pipefail
+          curl -fL --retry 2 -o /tmp/dx.tar.gz "https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-1.tar.gz"
+          mkdir -p /tmp/dx
+          tar -xzf /tmp/dx.tar.gz -C /tmp/dx
+          ls -l /tmp/dx/usr/bin/
+          ls -l /tmp/dx/etc/init.d/ /tmp/dx/etc/config/
+
+      - name: Build dockerd apk with SDK apk mkpkg
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          IDIR=/tmp/idir
+          rm -rf $IDIR
+          mkdir -p $IDIR
+          cp -a /tmp/dx/usr $IDIR/
+          cp -a /tmp/dx/etc $IDIR/
+          mkdir -p $IDIR/lib/apk/packages
+          (cd $IDIR && find . -type f,l -printf "/%P\n" | sort > $IDIR/lib/apk/packages/dockerd.list)
+          echo "etc/config/dockerd" > $IDIR/lib/apk/packages/dockerd.conffiles
+          "$SDK/staging_dir/host/bin/fakeroot" "$SDK/staging_dir/host/bin/apk" mkpkg \
+            --info "name:dockerd" \
+            --info "version:27.3.1-r2" \
+            --info "description:Docker CE daemon (self-built mipsel)" \
+            --info "arch:mipsel_24kc" \
+            --info "license:Apache-2.0" \
+            --info "url:https://www.docker.com/" \
+            --info "maintainer:dsh" \
+            --files "$IDIR" \
+            --output "/tmp/dockerd-27.3.1-r2.apk" || { echo MKPKG_FAILED; ls -l "$SDK/staging_dir/host/bin/" | head -30; exit 1; }
+          ls -l /tmp/dockerd-27.3.1-r2.apk
+          sha256sum /tmp/dockerd-27.3.1-r2.apk
+          mkdir -p /tmp/dk-apk-out && cp /tmp/dockerd-27.3.1-r2.apk /tmp/dk-apk-out/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dockerd-apk
+          path: /tmp/dk-apk-out/*
