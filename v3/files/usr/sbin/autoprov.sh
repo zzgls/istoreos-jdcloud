@@ -128,6 +128,20 @@ install_extras() {
 		rm -f /tmp/quickstart-extras.tar.gz
 	fi
 	apk add luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd nfs-kernel-server nfs-utils miniupnpd-nftables >/dev/null 2>&1
+	# iStore nas_luci repo (diskman) + storage/raid/cpufreq/fan deps
+	grep -q 'repo-apk/all/nas_luci/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \
+		echo 'https://istore.istoreos.com/repo-apk/all/nas_luci/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
+	apk update >/dev/null 2>&1
+	apk add mdadm luci-app-diskman ethtool coreutils-stat smartmontools parted >/dev/null 2>&1
+	/etc/init.d/unishare enable 2>/dev/null
+	/etc/init.d/unishare start 2>/dev/null
+	/etc/init.d/webdav2 enable 2>/dev/null
+	/etc/init.d/webdav2 start 2>/dev/null
+	/etc/init.d/luci-fan enable 2>/dev/null
+	uci -q set unishare.@global[0].enabled=1
+	uci -q set webdav2.@global[0].enabled=1
+	uci -q commit unishare
+	uci -q commit webdav2
 	/etc/init.d/quickstart enable 2>/dev/null
 	/etc/init.d/quickstart start 2>/dev/null
 	touch "$EXTRAS_DONE"
