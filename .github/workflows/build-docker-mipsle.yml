@@ -1,0 +1,71 @@
+name: Build docker mipsle (hack: allow mipsel)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Download OpenWrt 25.12.5 SDK
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sdk
+          curl -fL --retry 2 -o /tmp/sdk.tar.zst "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/openwrt-sdk-25.12.5-ramips-mt7621_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+          tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk
+
+      - name: Feeds update and install
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          cd "$SDK"
+          ./scripts/feeds update -a 2>&1 | tail -2
+          ./scripts/feeds install -a 2>&1 | tail -2
+
+      - name: Remove mips ARCH restriction from docker makefiles
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          cd "$SDK"
+          for f in feeds/packages/utils/docker/Makefile feeds/packages/utils/dockerd/Makefile feeds/packages/utils/containerd/Makefile feeds/packages/utils/runc/Makefile feeds/packages/utils/tini/Makefile; do
+            [ -f "$f" ] && sed -i 's/ filter-out mips mips64 mipsel mips64el,/,/' "$f"
+            [ -f "$f" ] && echo "== $f" && grep -n 'ARCH_DEPENDS' "$f" | head -2
+          done
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          cd "$SDK"
+          make defconfig 2>&1 | tail -5 || true
+          printf '%s\n' CONFIG_PACKAGE_docker=y CONFIG_PACKAGE_dockerd=y CONFIG_PACKAGE_containerd=y CONFIG_PACKAGE_runc=y CONFIG_PACKAGE_tini=y >> .config
+          make defconfig 2>&1 | tail -5 || true
+          grep -E 'CONFIG_PACKAGE_(docker|dockerd|containerd|runc|tini)=' .config | head -10 || true
+
+      - name: Build docker packages
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          cd "$SDK"
+          for p in tini runc containerd dockerd docker; do
+            echo "##### build $p"
+            (make package/feeds/packages/$p/compile V=s -j$(nproc) 2>&1 | tail -25) || true
+          done
+          echo "===== result apks ===="
+          find bin -type f -iname '*.apk' | grep -Ei 'docker|containerd|runc|tini' | head -20 || true
+
+      - name: Collect
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dk-out
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          find "$SDK/bin" -type f -iname '*.apk' | grep -Ei 'docker|containerd|runc|tini' | while read f; do cp "$f" /tmp/dk-out/; done 2>/dev/null || true
+          ls -l /tmp/dk-out | head -20
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docker-mipsle
+          path: /tmp/dk-out/*
