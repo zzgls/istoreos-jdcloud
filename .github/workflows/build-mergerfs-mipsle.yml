@@ -45,6 +45,8 @@ jobs:
           cd /tmp/mergerfs-2.40.2
           make -j$(nproc) CC="$TC/$CCX" CXX="$TC/$CXX" AR="$TC/$(ls $TC | grep -E 'ar$' | head -1)" \
             NDEBUG=1 USE_XATTR=0 LTO=0 PREFIX=/usr LDFLAGS="-latomic -pthread -lrt" 2>&1 | tail -40
+          make -j CC="$TC/$CCX" CXX="$TC/$CXX" NDEBUG=1 USE_XATTR=0 LTO=0 PREFIX=/usr LDFLAGS="-latomic -pthread -lrt" preload 2>&1 | tail -5
+          ls -l build/preload.so 2>/dev/null || true
           ls -l build/ 2>/dev/null | head -20
           file build/mergerfs build/mount.mergerfs build/mergerfs-fusermount 2>/dev/null || true
 
