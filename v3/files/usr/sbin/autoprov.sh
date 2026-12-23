@@ -133,6 +133,9 @@ install_extras() {
 		echo 'https://istore.istoreos.com/repo-apk/all/nas_luci/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
 	apk update >/dev/null 2>&1
 	apk add mdadm luci-app-diskman ethtool coreutils-stat smartmontools parted >/dev/null 2>&1
+	apk add kmod-fs-cifs cifsmount nfs-kernel-server-utils >/dev/null 2>&1
+	/etc/init.d/cifs enable 2>/dev/null
+	/etc/init.d/nfs enable 2>/dev/null
 	/etc/init.d/unishare enable 2>/dev/null
 	/etc/init.d/unishare start 2>/dev/null
 	/etc/init.d/webdav2 enable 2>/dev/null
