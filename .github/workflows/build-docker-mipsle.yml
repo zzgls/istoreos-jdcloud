@@ -82,7 +82,7 @@ jobs:
           cd "$SDK"
           for p in dockerd; do
             echo "##### build $p"
-            (make package/feeds/packages/$p/compile V=s -j$(nproc) 2>&1 | tail -25) || true
+            (make package/feeds/packages/$p/compile V=s -j$(nproc) CONFIG_AUTOREMOVE= 2>&1 | tail -25) || true
           done
           echo "===== result apks ===="
           find bin -type f -iname '*.apk' | grep -Ei 'docker|containerd|runc|tini' | head -20 || true
