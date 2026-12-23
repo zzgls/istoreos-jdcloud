@@ -51,6 +51,8 @@ jobs:
           sed -i 's/^# CONFIG_PACKAGE_dockerd is not set.*/CONFIG_PACKAGE_dockerd=y/' .config
           grep -q '^CONFIG_PACKAGE_dockerd=y' .config || echo 'CONFIG_PACKAGE_dockerd=y' >> .config
           echo "=== after force ==="; grep -E '^CONFIG_PACKAGE_dockerd' .config || true
+          sed -i '/^CONFIG_AUTOREMOVE=/d' .config
+          echo "=== autoremove ==="; grep -E '^CONFIG_AUTOREMOVE' .config || true
 
       - name: Prepare dockerd source and patch mips type issues
         run: |
@@ -93,9 +95,10 @@ jobs:
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           find "$SDK/bin" -type f -iname '*.apk' | grep -Ei 'docker|containerd|runc|tini' | while read f; do cp "$f" /tmp/dk-out/; done 2>/dev/null || true
           BD="$SDK/build_dir/target-mipsel_24kc_musl/dockerd-27.3.1"
-          ls -l "$BD/.pkgdir" 2>/dev/null | head -20 || true
-          find "$BD/.pkgdir" -maxdepth 6 2>/dev/null | head -40 || true
-          tar -czf /tmp/dk-out/dockerd-pkgdir.tar.gz -C "$BD/.pkgdir" . 2>/dev/null || true
+          AP=$(ls -d "$BD"/apk-* 2>/dev/null | head -1 || true)
+          echo "AP=$AP"
+          find "$AP" -maxdepth 5 2>/dev/null | head -40 || true
+          tar -czf /tmp/dk-out/dockerd-apkdir.tar.gz -C "$AP" dockerd 2>/dev/null || true
           ls -l /tmp/dk-out | head -20
 
       - uses: actions/upload-artifact@v4
