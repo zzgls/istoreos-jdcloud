@@ -1,0 +1,65 @@
+name: Build mergerfs mipsle
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download OpenWrt 25.12.5 SDK
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sdk
+          curl -fL --retry 2 -o /tmp/sdk.tar.zst "https://downloads.openwrt.org/releases/25.12.5/targets/ramips/mt7621/openwrt-sdk-25.12.5-ramips-mt7621_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+          tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          echo "SDK=$SDK"
+          ls "$SDK/staging_dir"
+          ls "$SDK/staging_dir"/toolchain-*/bin | head -30
+
+      - name: Get mergerfs source and iStoreOS patches
+        run: |
+          set -euo pipefail
+          cd /tmp
+          curl -fL -o mergerfs.tar.gz "https://github.com/trapexit/mergerfs/releases/download/2.40.2/mergerfs-2.40.2.tar.gz"
+          tar xzf mergerfs.tar.gz
+          cd mergerfs-2.40.2
+          for p in 001-fix-lto.patch 002-fix-install.patch 003-fix-build-non-x86-target.patch; do
+            curl -fL -o /tmp/$p "https://raw.githubusercontent.com/jjm2473/openwrt-apps/main/mergerfs/patches/$p"
+            patch -p1 < /tmp/$p || true
+          done
+          ls
+          head -40 Makefile
+
+      - name: Cross compile mergerfs
+        run: |
+          set -euo pipefail
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          TC=$(ls -d $SDK/staging_dir/toolchain-*/bin | head -1)
+          export PATH=$TC:$PATH
+          ls $TC | head -20
+          CCX=$(ls $TC | grep -E 'gcc$' | head -1)
+          CXX=$(ls $TC | grep -E 'g\+\+$' | head -1)
+          echo "CC=$CCX CXX=$CXX"
+          cd /tmp/mergerfs-2.40.2
+          make -j$(nproc) CC="$TC/$CCX" CXX="$TC/$CXX" AR="$TC/$(ls $TC | grep -E 'ar$' | head -1)" \
+            NDEBUG=1 USE_XATTR=0 LTO=0 PREFIX=/usr 2>&1 | tail -40
+          ls -l build/ 2>/dev/null | head -20
+          file build/mergerfs build/mount.mergerfs build/mergerfs-fusermount 2>/dev/null || true
+
+      - name: Upload
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mf-out
+          cp -r /tmp/mergerfs-2.40.2/build/* /tmp/mf-out/ 2>/dev/null || true
+          cp -r /tmp/mergerfs-2.40.2/build-fuse/* /tmp/mf-out/ 2>/dev/null || true
+          find /tmp/mergerfs-2.40.2 -maxdepth 3 -type f \( -name 'mergerfs' -o -name 'mount.mergerfs' -o -name 'mergerfs-fusermount' -o -name 'preload.so' \) -exec cp {} /tmp/mf-out/ \; 2>/dev/null || true
+          ls -l /tmp/mf-out | head -20
+          sha256sum /tmp/mf-out/* 2>/dev/null | head -10
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mergerfs-mipsle
+          path: /tmp/mf-out/*
