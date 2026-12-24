@@ -1,127 +1,104 @@
----
-AIGC:
-  ContentProducer: '001191110102MAD55U9H0F10002'
-  ContentPropagator: '001191110102MAD55U9H0F10002'
-  Label: '1'
-  ProduceID: '526a0776-3c8b-4328-95be-c2e860b94132'
-  PropagateID: '526a0776-3c8b-4328-95be-c2e860b94132'
-  ReservedCode1: 'a5fa34e0-9703-48bd-829a-b19a92a6c78a'
-  ReservedCode2: 'a5fa34e0-9703-48bd-829a-b19a92a6c78a'
+# JDCloud RE-CP-02（鲁班路由器）OpenWrt 定制固件
+
+基于 **官方 OpenWrt 25.12.5**（ramips/mt7621）为 **京东云 RE-CP-02（鲁班）** 打造的定制固件。
+设计原则：**基础功能全部烧入固件镜像（出厂即有、无需联网）；iStore 相关扩展仅在联网后自动下载到 TF 卡**。
+
 ---
 
-# iStoreOS 固件 - 京东云 RE-SP-01B (MT7621) 云编译
+## 一、固件内置功能（烧入 flash / squashfs，开箱即用）
 
-基于 [iStoreOS](https://github.com/istoreos/istoreos) 官方源码（istoreos-24.10 分支），使用 GitHub Actions 云编译，专为 **京东云无线宝第一代 RE-SP-01B** 定制。
+| 功能 | 说明 |
+|---|---|
+| 指示灯状态机 | `/usr/sbin/ledstate.sh`，红/蓝/绿三色诊断（启动/无 WAN/无 IP/网关不通/外网正常等） |
+| WiFi 热点 | `TianYiWiFi`，2.4G + 5G 双频，**开放无密码** |
+| 无线 Mesh 组网 | `TianYiMesh`（802.11s / SAE），同固件设备自动互连；支持有线回程 |
+| wwan STA 上网口 | 连接上游 WiFi（默认 `ziroom501`）获取外网 |
+| 自动挂载硬盘 | 开机自动把 TF/eMMC 的 ext4 分区挂为 `/overlay`（extroot），**不依赖网络** |
+| 防火墙 | wan zone 已包含 wwan，STA 上网可正常 NAT |
 
-**主题：Argon** | **精简版固件 < 22MB**
+> 以上全部在固件镜像里，**首次启动即生效**，断网也能用。
 
-## 设备硬件信息
+## 二、联网后自动下载到 TF 卡（/overlay）的内容
 
-| 项目 | 参数 |
-|------|------|
-| 设备型号 | JDCloud RE-SP-01B |
-| SoC | MediaTek MT7621AT (双核 880MHz) |
-| 内存 | 512MB DDR3 |
-| 闪存 | 32MB SPI NOR Flash |
-| 2.4GHz WiFi | MediaTek MT7603EN |
-| 5GHz WiFi | MediaTek MT7615N |
-| 网口 | 3 x 千兆 |
-| USB | 1 x USB 2.0 |
-| 目标平台 | ramips / mt7621 |
-| 设备 ID | jdcloud,re-sp-01-b |
+固件检测到网络正常后，由 `/usr/sbin/autoprov.sh` 自动下载并安装到 TF 卡 overlay：
 
-## 固件特点
+- **iStore 应用商店**（luci-app-store）
+- **argon 主题**
+- **quickstart / istorex**（首页向导、网络向导）
+- 服务/存储：samba4、ttyd、ddns、upnp、wol、hd-idle、nfs、diskman、cifs
+- **oaf / appfilter**（应用过滤）
+- unishare、webdav2、luci-fan
+- **docker 全家桶**：dockerd / containerd / runc / tini / docker CLI + dockergo 管理界面
 
-- **Argon 主题**：内置 Argon 主题及设置页面，支持自定义配色、背景、明暗模式
-- **精简系统**：移除大量非必要组件，固件体积控制在 22MB 以内
-- **保留核心功能**：iStore 软件中心、快速向导、Samba 文件共享、磁盘管理、USB 存储支持
-- **网络加速**：硬件 NAT 加速、TurboAcc 网络加速
-- **WiFi 完整**：MT7603 (2.4G) + MT7615 (5G) 驱动完整，支持 WPA3
+这些**不烧入固件**，只在联网后下载，保持固件精简、TF 卡可拔插重置。
 
-### 精简详情
+## 三、下载内容说明
 
-| 组件 | 状态 | 说明 |
-|------|------|------|
-| Argon 主题 | 包含 | 替代默认主题 |
-| iStore 软件中心 | 包含 | 可在线安装插件 |
-| Samba4 文件共享 | 包含 | NAS 基础 |
-| 磁盘管理 | 包含 | USB/eMMC 挂载 |
-| TurboAcc 加速 | 包含 | 硬件 NAT |
-| WPA3 (wolfssl) | 包含 | WiFi 安全 |
-| IPv6 | 包含 | 完整支持 |
-| ~~netdata 监控~~ | 移除 | 节省 ~2MB |
-| ~~collectd 统计~~ | 移除 | 节省 ~1.5MB |
-| ~~homebox 测速~~ | 移除 | 节省空间 |
-| ~~ddnsto 穿透~~ | 移除 | 节省空间 |
-| ~~bash/curl/wget~~ | 移除 | 用默认 sh |
-| ~~cron 定时~~ | 移除 | 节省空间 |
-| ~~iStoreOS 默认主题~~ | 移除 | 用 Argon 替代 |
+| 文件 | 用途 |
+|---|---|
+| `openwrt-25.12.5-ramips-mt7621-jdcloud_re-cp-02-squashfs-sysupgrade.bin` | 固件本体（OpenWrt 用户用 sysupgrade 刷入） |
+| `istore-extras.tar.gz` | iStore 扩展整合包（固件联网后自动下载） |
+| `istore-extras.tar.gz.001` / `.002` | 同上的分片（Gitee 单文件 100MB 限制，下载后 `cat` 合并） |
 
-## 使用方法
+- **GitHub**：`istore-extras.tar.gz` 为单一完整文件。
+- **Gitee**：因单附件 100MB 上限，拆为 `.001` + `.002` 两片；固件脚本会自动下载并合并校验。
+- **bootloader（u-boot）**：RE-CP-02 的 u-boot 为出厂既有，**正常升级无需改动**；本包提供的是 OpenWrt 系统镜像。
 
-### 1. Fork 本仓库
+### 校验值（SHA256）
 
-点击页面右上角的 **Fork** 按钮，将本仓库 Fork 到你的 GitHub 账号下。
+```
+固件 sysupgrade.bin : 96c047b8233be65d9e2d1752dc3cb5c4c4d29498270fbdf79b58ed8f01e08f01
+istore-extras.tar.gz: 741651f838567d2d039af3fda6eaa6e93b85c407ed9bacf0097ec100b8b5ce1f
+```
 
-### 2. 启用 GitHub Actions
+> **国内网络优化**：固件内 `autoprov` 会自动把官方 apk 源 `downloads.openwrt.org` 切换到清华 TUNA 镜像
+> （仅换域名、保留原路径），否则国内拉官方源极慢。海外用户如需改回，编辑
+> `/etc/apk/repositories.d/distfeeds.list` 或去掉 `autoprov.sh` 里的 `use_fast_apk_mirror` 即可。
 
-进入你 Fork 后的仓库页面，点击 **Actions** 标签页，如果提示需要启用，点击 **I understand my workflows, go ahead and enable them**。
+## 四、刷机方法
 
-### 3. 触发编译
+### A. 当前已是 OpenWrt / iStoreOS（推荐）
 
-有两种触发方式：
+```sh
+# 把固件传到路由器 /tmp 后：
+sha256sum /tmp/openwrt-*.bin        # 核对校验值
+sysupgrade -n /tmp/openwrt-*.bin    # -n 不保留配置，全新首启
+```
 
-- **手动触发**：进入 Actions 页面 -> 选择 **Build iStoreOS for JDCloud RE-SP-01B** -> 点击 **Run workflow** -> 选择分支 main -> 点击绿色 **Run workflow** 按钮
-- **定时触发**：北京时间每天凌晨 2:00 自动执行
+或 Web 界面：系统 → 备份/升级 → 刷写固件（不保留配置）。
 
-### 4. 下载固件
+### B. 原厂固件 → OpenWrt
 
-编译完成后（通常需要 1.5~3 小时）：
-- 进入 Actions 页面，找到最近一次成功的运行
-- 在运行详情页底部的 **Artifacts** 区域下载固件包
-- 解压后获得 `sysupgrade.bin` 格式的固件文件
-- 编译日志中会显示固件体积检查结果
+RE-CP-02 原厂转 OpenWrt 通常需借助 u-boot/tftp 恢复模式或串口，具体视原厂版本而定。刷入 OpenWrt 后，后续升级用上面的 sysupgrade 即可。
 
-### 5. 刷入设备
+### 首启行为
 
-**通过 Breed 恢复控制台刷入（推荐）**
+1. 首次启动自动应用内置网络/无线/防火墙配置；
+2. 检测到 TF/eMMC 硬盘后自动挂载为 `/overlay` 并重启一次；
+3. 联网后自动下载 iStore 扩展包到 TF 卡并安装。
 
-1. 断电，用牙签按住 Reset 键不放，接通电源
-2. 等待指示灯蓝色闪烁后松开
-3. 电脑设置 IP 为 `192.168.1.2/24`，浏览器访问 `192.168.1.1`
-4. 在"固件更新"中选择下载的 `sysupgrade.bin`
-5. 取消勾选"自动重启"和"EEPROM"，点击上传并刷入
+## 五、自行编译
 
-## 默认配置
+本项目用官方 **ImageBuilder + `FILES=v3/files` 叠加** 构建（不改 OpenWrt 源码）：
 
-| 项目 | 值 |
-|------|------|
-| 管理后台 | http://192.168.100.1 或 http://iStoreOS.lan |
-| 用户名 | root |
-| 密码 | password |
-| 主题 | Argon |
-| WAN 口 | 第一个网口 |
-| LAN 口 | 其余网口 |
+```sh
+make image PROFILE=jdcloud_re-cp-02 PACKAGES="..." FILES="$PWD/v3/files"
+```
 
-## 自定义修改
+GitHub Actions 工作流 `.github/workflows/build-openwrt-v3.yml` 一键构建。
 
-- **修改插件列表**：编辑 `config/jdcloud-re-sp-01b.config`
-- **修改 DIY 脚本**：编辑 `depends/diy-part1.sh` 和 `depends/diy-part2.sh`
-- **修改默认主题/设置**：编辑 `depends/diy-part1.sh` 中的 UCI defaults 部分
-- **修改编译参数**：编辑 `.github/workflows/build-istoreos.yml`
+## 六、目录结构
 
-## 重要说明
+```
+v3/
+├── files/              # 叠加进固件根文件系统的自定义文件
+│   ├── etc/jdcloud-v3/     # network / wireless 配置模板
+│   ├── etc/uci-defaults/   # 首启脚本
+│   ├── etc/rc.local        # 开机自启
+│   └── usr/sbin/           # ledstate/meshrole/netdiag/autoprov 脚本
+└── extras/             # iStore 扩展源 tar 包（已整合为单一发布包）
+```
 
-1. **SPI NOR Flash 版本**：本固件适用于 32MB SPI NOR Flash 版本的 RE-SP-01B。64GB eMMC 版本刷入后需手动挂载 eMMC 分区。
-2. **固件体积控制**：已精简到 22MB 以内。如果编译后发现超限，请进一步移除 `config/jdcloud-re-sp-01b.config` 中的软件包。
-3. **Argon 主题源**：从 `jerrykuku/luci-theme-argon` 官方仓库和 `kenzok8/small-package` 社区源获取。
-4. **刷机有风险**，请务必先备份原厂固件和 EEPROM 数据。
+---
 
-## 鸣谢
-
-- [iStoreOS](https://github.com/istoreos/istoreos) - 易有云团队开发的路由+NAS系统
-- [OpenWrt](https://github.com/openwrt/openwrt) - 开源路由器操作系统
-- [Argon 主题](https://github.com/jerrykuku/luci-theme-argon) - 由 jerrykuku 开发的 LuCI 主题
-- [draco-china/istoreos-actions](https://github.com/draco-china/istoreos-actions) - Actions 云编译框架参考
-
-> AI生成
+*固件本体 = 官方 OpenWrt 25.12.5；本项目内容均为叠加文件与脚本，不修改 OpenWrt 源码。*
