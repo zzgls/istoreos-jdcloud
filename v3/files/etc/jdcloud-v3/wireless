@@ -44,3 +44,12 @@ config wifi-iface 'mesh0'
 	option encryption 'sae'
 	option key 'TianYiMesh8888'
 	option mesh_fwding '0'
+
+# v3.15: STA wwan (ziroom501) 也烧进固件模板 (之前只在 overlay 里)
+config wifi-iface 'wwan'
+	option device 'radio0'
+	option network 'wwan'
+	option mode 'sta'
+	option ssid 'ziroom501'
+	option encryption 'psk2'
+	option key '4001001111'
