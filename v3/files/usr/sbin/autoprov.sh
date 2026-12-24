@@ -203,12 +203,13 @@ install_docker() {
 
 loop() {
 	while :; do
+		# v3.15: 挂载硬盘(extroot)是固件自带功能, 不依赖网络 —— 开机即自动挂载
+		if ! on_disk; then
+			prepare_extroot && exit 0
+		fi
+		# iStore 相关: 等网络正常后再下载安装到 TF 卡 overlay
 		if online; then
-			if on_disk; then
-				install_istore && install_theme && install_extras && install_docker && exit 0
-			else
-				prepare_extroot && exit 0
-			fi
+			install_istore && install_theme && install_extras && install_docker && exit 0
 		fi
 		sleep 30
 	done
