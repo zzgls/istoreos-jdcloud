@@ -294,6 +294,14 @@ install_docker() {
 	return 0
 }
 
+# v3.16: downloads.openwrt.org 在国内慢/不可达，官方 apk 源切到清华 TUNA 镜像
+# （仅替换域名、保留原路径与 kmods 哈希，比构建期硬编码更稳；海外用户可自行改回）
+use_fast_apk_mirror() {
+	grep -q 'mirrors.tuna.tsinghua.edu.cn' /etc/apk/repositories.d/distfeeds.list 2>/dev/null && return 0
+	sed -i 's#https://downloads.openwrt.org#https://mirrors.tuna.tsinghua.edu.cn/openwrt#g' \
+		/etc/apk/repositories.d/distfeeds.list 2>/dev/null
+}
+
 loop() {
 	while :; do
 		# v3.15: 挂载硬盘(extroot)是固件自带功能, 不依赖网络 —— 开机即自动挂载
@@ -302,6 +310,7 @@ loop() {
 		fi
 		# iStore 相关: 等网络正常后再下载安装到 TF 卡 overlay
 		if online; then
+			use_fast_apk_mirror
 			install_istore && install_extras && install_docker && exit 0
 		fi
 		sleep 30
