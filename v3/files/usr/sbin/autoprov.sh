@@ -88,60 +88,167 @@ install_istore() {
 	return 1
 }
 
-THEME_DONE=/etc/jdcloud-v3/argon.done
-THEME_URLS="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/argon-theme.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/argon-theme.tar.gz"
+# ===== v3.16: single iStore extras package (GitHub primary, Gitee split-parts fallback) =====
+PKG_DONE=/etc/jdcloud-v3/extras-package.done
+EXTRAS_DONE=/etc/jdcloud-v3/extras.done
+DOCKER_DONE=/etc/jdcloud-v3/docker.done
 
-install_theme() {
-	[ -f "$THEME_DONE" ] && return 0
-	if [ -d /www/luci-static/argon ]; then
-		touch "$THEME_DONE"
-		return 0
+# one consolidated package = argon-theme + quickstart-extras + docker-extras 1..4
+# sha256 of istore-extras.tar.gz; GitHub hosts the single file, Gitee hosts it split
+# into two <100MB parts (Gitee 100MB attachment cap) which we rejoin + verify.
+PKG_SHA=741651f838567d2d039af3fda6eaa6e93b85c407ed9bacf0097ec100b8b5ce1f
+PKG_GH="https://github.com/zzgls/istoreos-jdcloud/releases/download/istore-extras/istore-extras.tar.gz"
+PKG_GITEE1="https://gitee.com/wobashimayun/istoreos-jdcloud/releases/download/istore-extras/istore-extras.tar.gz.001"
+PKG_GITEE2="https://gitee.com/wobashimayun/istoreos-jdcloud/releases/download/istore-extras/istore-extras.tar.gz.002"
+
+# stage on disk (TF card /overlay) not /tmp — the package is ~105MB and /tmp (tmpfs)
+# is only ~half of RAM; downloading+unpacking there could OOM.
+PKG_STAGE=/overlay/istore-stage
+
+fetch_package() {
+	[ -f "$PKG_DONE" ] && return 0
+	f=/tmp/istore-extras.tar.gz
+	ok=0
+	# primary: GitHub single archive
+	wget -q --timeout=25 -O "$f" "$PKG_GH" 2>/dev/null && [ -s "$f" ] && ok=1
+	# fallback: Gitee two parts + rejoin
+	if [ "$ok" != 1 ]; then
+		rm -f "$f"
+		wget -q --timeout=25 -O /tmp/ie.001 "$PKG_GITEE1" 2>/dev/null &&
+		wget -q --timeout=25 -O /tmp/ie.002 "$PKG_GITEE2" 2>/dev/null &&
+		cat /tmp/ie.001 /tmp/ie.002 > "$f" && rm -f /tmp/ie.001 /tmp/ie.002
+		[ -s "$f" ] && ok=1
 	fi
-	# theme deps (official feeds)
-	apk add wget-ssl jsonfilter ucode-mod-math flock coreutils coreutils-timeout >/dev/null 2>&1
-	for u in $THEME_URLS; do
-		wget -q -O /tmp/argon-theme.tar.gz "$u" && break
+	[ "$ok" = 1 ] || { $LOG "extras package download failed"; return 1; }
+	# verify integrity
+	sum=$(sha256sum "$f" 2>/dev/null | cut -d' ' -f1)
+	if [ "$sum" != "$PKG_SHA" ]; then
+		$LOG "package sha256 mismatch ($sum)"
+		rm -f "$f"
+		return 1
+	fi
+	# unpack outer -> inner tarballs on disk, then each inner to /
+	mkdir -p "$PKG_STAGE" || { rm -f "$f"; return 1; }
+	tar -xzf "$f" -C "$PKG_STAGE" || { rm -f "$f"; rm -rf "$PKG_STAGE"; return 1; }
+	rm -f "$f"
+	for t in "$PKG_STAGE"/*.tar.gz; do
+		[ -f "$t" ] || continue
+		tar -xzf "$t" -C / || { $LOG "extract $t failed"; rm -rf "$PKG_STAGE"; return 1; }
+		rm -f "$t"
 	done
-	[ -s /tmp/argon-theme.tar.gz ] || { $LOG "argon download failed"; return 1; }
-	tar -xzf /tmp/argon-theme.tar.gz -C / || return 1
-	rm -f /tmp/argon-theme.tar.gz
-	uci -q set luci.main.mediaurlbase='/luci-static/argon'
-	uci -q commit luci
-	touch "$THEME_DONE"
-	$LOG "argon theme installed"
+	rm -rf "$PKG_STAGE"
+	touch "$PKG_DONE"
+	$LOG "iStore extras package installed"
 	return 0
 }
 
-EXTRAS_DONE=/etc/jdcloud-v3/extras.done
-EXTRAS_URLS="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/quickstart-extras.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/quickstart-extras.tar.gz"
+# v3.16: patch luci-app-dockergo load_catalog() to cache the app catalog.
+# Without this, every DockerGo page load synchronously curls the GitHub catalog
+# (--max-time 20) which blocks ~20s when GitHub is unreachable from the device.
+patch_dockergo_catalog() {
+	f=/usr/lib/lua/luci/controller/dockergo.lua
+	[ -f "$f" ] || return 0
+	grep -q 'dockergo-catalog-cache' "$f" && return 0
+	cat > /tmp/patch-dockergo.lua <<'LUAEOF'
+-- v3.16 patch: add catalog caching to luci-app-dockergo load_catalog()
+local f = "/usr/lib/lua/luci/controller/dockergo.lua"
+local fh = io.open(f, "r")
+if not fh then os.exit(0) end
+local s = fh:read("*a")
+fh:close()
+if s:find("dockergo-catalog-cache", 1, true) then os.exit(0) end
+local startMark = "local function load_catalog()"
+local endMark = "\treturn catalog\nend"
+local si = s:find(startMark, 1, true)
+if not si then io.stderr:write("start marker not found\n"); os.exit(1) end
+local es, ee = s:find(endMark, si, true)
+if not es then io.stderr:write("end marker not found\n"); os.exit(1) end
+local newFn = [==[local function load_catalog()
+    -- dockergo-catalog-cache v3.16: cache catalog to avoid repeated slow GitHub fetch
+    local CACHEF = "/tmp/dockergo-catalog.cache"
+    local METAF = "/tmp/dockergo-catalog.meta"
+    local _now = os.time()
+    local _meta = fs.readfile(METAF) or ""
+    local _st, _mts = _meta:match("^(%w+)%s+(%d+)")
+    _mts = tonumber(_mts) or 0
+    if _st == "ok" and (_now - _mts) < 3600 then
+        local _cc = fs.readfile(CACHEF)
+        local _pc = _cc and jsonc.parse(_cc)
+        if _pc then return _pc end
+    elseif _st == "fail" and (_now - _mts) < 300 then
+        return nil, 503, "CATALOG_CACHED", "应用目录暂不可用（网络受限），请稍后再试"
+    end
+    local id = sys.uniqueid(16)
+    local temporary_dir = id and ("/tmp/dockergo-catalog-" .. id)
+    if not temporary_dir or not fs.mkdir(temporary_dir, "700") then
+        return nil, 500, "CATALOG_DOWNLOAD_FAILED", "无法创建下载临时目录"
+    end
+    local temporary_path = temporary_dir .. "/apps.json"
+    local function cleanup()
+        fs.unlink(temporary_path)
+        fs.rmdir(temporary_dir)
+    end
+    local command = "curl --fail --silent --show-error --location --max-redirs 5 " ..
+        "--proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 8 " ..
+        "--max-filesize 1048576 --header 'Cache-Control: no-cache, no-store' --output " ..
+        require("luci.util").shellquote(temporary_path) .. " " ..
+        require("luci.util").shellquote(CATALOG_SOURCE) .. " >/dev/null 2>&1"
+    if sys.call(command) ~= 0 then
+        cleanup()
+        fs.writefile(METAF, "fail " .. _now)
+        return nil, 503, "CATALOG_DOWNLOAD_FAILED", "无法从 CDN 获取应用目录，请检查设备网络或稍后刷新"
+    end
+    local contents = fs.readfile(temporary_path, CATALOG_MAX_BYTES + 1)
+    cleanup()
+    if not contents or #contents == 0 or #contents > CATALOG_MAX_BYTES then
+        return nil, 502, "CATALOG_INVALID", "应用目录为空或超过 1 MiB"
+    end
+    local catalog = jsonc.parse(contents)
+    local valid, message = valid_catalog(catalog)
+    if not valid then
+        return nil, 502, "CATALOG_INVALID", message
+    end
+    fs.writefile(CACHEF, contents)
+    fs.writefile(METAF, "ok " .. _now)
+    return catalog
+end]==]
+s = s:sub(1, si - 1) .. newFn .. s:sub(ee + 1)
+local out = io.open(f, "w")
+if not out then io.stderr:write("cannot write\n"); os.exit(1) end
+out:write(s)
+out:close()
+io.stderr:write("dockergo catalog cache patched OK\n")
+LUAEOF
+	lua /tmp/patch-dockergo.lua >/dev/null 2>&1
+	rm -f /tmp/patch-dockergo.lua
+	return 0
+}
 
-# 棣栭〉/缃戠粶鍚戝 = quickstart backend (locally built mipsel binary) + luci-app-quickstart + istorex
-# 鏈嶅姟/缃戠粶瀛樺偍 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle, nfs)
+# 首页/网络向导 = quickstart backend + luci-app-quickstart + istorex (from package)
+# 服务/网络存储 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle, nfs)
 install_extras() {
 	[ -f "$EXTRAS_DONE" ] && return 0
-	if [ ! -x /usr/sbin/quickstart ]; then
-		for u in $EXTRAS_URLS; do
-			wget -q -O /tmp/quickstart-extras.tar.gz "$u" && break
-		done
-		[ -s /tmp/quickstart-extras.tar.gz ] || { $LOG "extras download failed"; return 1; }
-		tar -xzf /tmp/quickstart-extras.tar.gz -C / || return 1
-		rm -f /tmp/quickstart-extras.tar.gz
-	fi
-	apk add luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd nfs-kernel-server nfs-utils miniupnpd-nftables >/dev/null 2>&1
-	# iStore nas_luci repo (diskman) + storage/raid/cpufreq/fan deps
+	fetch_package || return 1
+	# activate argon theme (files came from the package)
+	uci -q set luci.main.mediaurlbase='/luci-static/argon'
+	uci -q commit luci
+	# theme deps + feed apps (official feeds)
+	apk add wget-ssl jsonfilter ucode-mod-math flock coreutils coreutils-timeout luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd nfs-kernel-server nfs-utils miniupnpd-nftables >/dev/null 2>&1
+	# iStore nas_luci repo (diskman) + storage deps
 	grep -q 'repo-apk/all/nas_luci/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \
 		echo 'https://istore.istoreos.com/repo-apk/all/nas_luci/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
 	apk update >/dev/null 2>&1
 	apk add mdadm luci-app-diskman ethtool coreutils-stat smartmontools parted >/dev/null 2>&1
 	apk add kmod-fs-cifs cifsmount nfs-kernel-server-utils >/dev/null 2>&1
+	apk add libstdcpp >/dev/null 2>&1
+	apk add kmod-ipt-conntrack >/dev/null 2>&1
+	# bundled apks (oaf / appfilter) from the package
+	[ -f /usr/share/jdcloud-v3/apks/kmod-oaf.apk ] && apk add --allow-untrusted /usr/share/jdcloud-v3/apks/kmod-oaf.apk /usr/share/jdcloud-v3/apks/appfilter.apk >/dev/null 2>&1
 	/etc/init.d/cifs enable 2>/dev/null
 	/etc/init.d/nfs enable 2>/dev/null
 	[ -x /usr/sbin/ddnstod ] && ln -sf ddnstod /usr/sbin/ddnsto
 	/etc/init.d/ddnsto enable 2>/dev/null
-	apk add libstdcpp >/dev/null 2>&1
 	/etc/init.d/mergerfs enable 2>/dev/null
-	apk add kmod-ipt-conntrack >/dev/null 2>&1
-	[ -f /usr/share/jdcloud-v3/apks/kmod-oaf.apk ] && apk add --allow-untrusted /usr/share/jdcloud-v3/apks/kmod-oaf.apk /usr/share/jdcloud-v3/apks/appfilter.apk >/dev/null 2>&1
 	/etc/init.d/appfilter enable 2>/dev/null
 	/etc/init.d/appfilter start 2>/dev/null
 	modprobe oaf 2>/dev/null
@@ -157,39 +264,25 @@ install_extras() {
 	/etc/init.d/quickstart enable 2>/dev/null
 	/etc/init.d/quickstart start 2>/dev/null
 	touch "$EXTRAS_DONE"
-	$LOG "extras installed (quickstart/istorex + samba4/ttyd/ddns/upnp/wol/hd-idle/nfs)"
+	$LOG "extras installed (package + feed apps)"
 	return 0
 }
 
-DOCKER_DONE=/etc/jdcloud-v3/docker.done
-DOCKER_URLS="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-1.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-1.tar.gz"
-DOCKER_URLS2="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-2.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-2.tar.gz"
-DOCKER_URLS3="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-3.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-3.tar.gz"
-DOCKER_URLS4="https://raw.githubusercontent.com/zzgls/istoreos-jdcloud/main/v3/extras/docker-extras-4.tar.gz https://cdn.jsdelivr.net/gh/zzgls/istoreos-jdcloud@main/v3/extras/docker-extras-4.tar.gz"
-
-# docker (dockerd/docker-proxy mipsle self-built + containerd/runc/tini/docker apks),
+# docker (dockerd/docker-proxy from package + containerd/runc/tini/docker apks),
 # data_root on ext4 (/overlay/docker-root) for overlay2, iptables off (25.12 has no iptables pkg)
 install_docker() {
 	[ -f "$DOCKER_DONE" ] && return 0
-	if [ ! -x /usr/bin/dockerd ]; then
-		for u in $DOCKER_URLS; do wget -q -O /tmp/docker-extras-1.tar.gz "$u" && break; done
-		for u in $DOCKER_URLS2; do wget -q -O /tmp/docker-extras-2.tar.gz "$u" && break; done
-		for u in $DOCKER_URLS3; do wget -q -O /tmp/docker-extras-3.tar.gz "$u" && break; done
-		for u in $DOCKER_URLS4; do wget -q -O /tmp/docker-extras-4.tar.gz "$u" && break; done
-		[ -s /tmp/docker-extras-1.tar.gz ] && [ -s /tmp/docker-extras-2.tar.gz ] && [ -s /tmp/docker-extras-3.tar.gz ] && [ -s /tmp/docker-extras-4.tar.gz ] || { $LOG "docker download failed"; return 1; }
-		tar -xzf /tmp/docker-extras-1.tar.gz -C / || return 1
-		tar -xzf /tmp/docker-extras-2.tar.gz -C / || return 1
-		tar -xzf /tmp/docker-extras-3.tar.gz -C / || return 1
-		tar -xzf /tmp/docker-extras-4.tar.gz -C / || return 1
-		rm -f /tmp/docker-extras-*.tar.gz
-	fi
+	fetch_package || return 1
 	apk add libseccomp >/dev/null 2>&1
 	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/tini.apk /usr/share/jdcloud-v3/docker-apks/runc.apk /usr/share/jdcloud-v3/docker-apks/containerd.apk /usr/share/jdcloud-v3/docker-apks/docker.apk >/dev/null 2>&1
 	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/dockerd-27.3.1-r2.apk >/dev/null 2>&1
 	chmod 755 /usr/bin/dockerd /usr/bin/docker-proxy 2>/dev/null
+	# iStore meta repo (luci-app-dockergo)
 	grep -q 'repo-apk/all/meta/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || echo 'https://istore.istoreos.com/repo-apk/all/meta/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
 	apk update >/dev/null 2>&1
 	apk add luci-app-dockergo >/dev/null 2>&1
+	# v3.16: cache the dockergo catalog so the page stops blocking on GitHub
+	patch_dockergo_catalog
 	uci -q set dockerd.globals.data_root='/overlay/docker-root'
 	uci -q set dockerd.globals.iptables='0'
 	uci -q commit dockerd
@@ -209,7 +302,7 @@ loop() {
 		fi
 		# iStore 相关: 等网络正常后再下载安装到 TF 卡 overlay
 		if online; then
-			install_istore && install_theme && install_extras && install_docker && exit 0
+			install_istore && install_extras && install_docker && exit 0
 		fi
 		sleep 30
 	done
@@ -225,5 +318,5 @@ case "$1" in
 		[ -f /var/run/autoprov.pid ] && kill "$(cat /var/run/autoprov.pid 2>/dev/null)" 2>/dev/null
 		rm -f /var/run/autoprov.pid
 		;;
-	*)	loop ;;
+	*) loop ;;
 esac
