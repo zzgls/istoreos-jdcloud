@@ -109,8 +109,23 @@ fetch_package() {
 	[ -f "$PKG_DONE" ] && return 0
 	f=/tmp/istore-extras.tar.gz
 	ok=0
-	# primary: GitHub single archive
-	wget -q --timeout=25 -O "$f" "$PKG_GH" 2>/dev/null && [ -s "$f" ] && ok=1
+	# primary: GitHub single archive, bounded by a ~30s budget.
+	# GitHub release downloads crawl from mainland CN (~10KB/s); a plain wget
+	# would dribble for hours and never trip --timeout (which only fires on no
+	# data). Run it in background; if not done within the budget, kill it and
+	# fall through to the fast Gitee mirror.
+	rm -f "$f"
+	wget -q --timeout=25 -O "$f" "$PKG_GH" 2>/dev/null &
+	gp=$!
+	t=0
+	while kill -0 "$gp" 2>/dev/null && [ "$t" -lt 30 ]; do
+		sleep 3; t=$((t + 3))
+	done
+	if kill -0 "$gp" 2>/dev/null; then
+		kill "$gp" 2>/dev/null; wait "$gp" 2>/dev/null; rm -f "$f"
+	else
+		wait "$gp" 2>/dev/null; [ -s "$f" ] && ok=1
+	fi
 	# fallback: Gitee two parts + rejoin
 	if [ "$ok" != 1 ]; then
 		rm -f "$f"
