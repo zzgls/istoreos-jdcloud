@@ -10,6 +10,17 @@ uci -q set system.@system[0].timezone='CST-8'
 uci -q set system.@system[0].zonename='Asia/Shanghai'
 uci -q set system.@system[0].ttylogin='0'
 
+# v3.15: 把 wwan (STA 上网口) 加入 firewall 的 wan zone (模板里没有, 之前只在 overlay)
+i=0
+while uci -q get firewall.@zone[$i].name >/dev/null 2>&1; do
+	if [ "$(uci -q get firewall.@zone[$i].name)" = "wan" ]; then
+		uci -q del_list firewall.@zone[$i].network='wwan'
+		uci -q add_list firewall.@zone[$i].network='wwan'
+	fi
+	i=$((i+1))
+done
+uci -q commit firewall
+
 # make our scripts executable (git checkout may not preserve modes)
 chmod 755 /etc/rc.local /usr/sbin/ledstate.sh /usr/sbin/meshrole.sh /usr/sbin/netdiag.sh /usr/sbin/autoprov.sh 2>/dev/null
 
