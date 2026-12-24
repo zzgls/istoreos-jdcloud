@@ -302,6 +302,8 @@ install_docker() {
 	uci -q set dockerd.globals.iptables='0'
 	uci -q commit dockerd
 	mkdir -p /overlay/docker-root
+	# the dockerd apk ships its init script without the exec bit; ensure it runs
+	chmod +x /etc/init.d/dockerd /etc/init.d/containerd 2>/dev/null
 	/etc/init.d/dockerd enable 2>/dev/null
 	/etc/init.d/dockerd start 2>/dev/null
 	touch "$DOCKER_DONE"
