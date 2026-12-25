@@ -239,11 +239,41 @@ LUAEOF
 	return 0
 }
 
+# v3.20: the extras tarballs were built on Windows, so every member is stored
+# with mode 0666 — binaries and init scripts lost their exec bit (quickstart
+# never started -> the 首页 menu fell back to 状态; ddnsto/webdav2/unishare/
+# nfs/cifs/mergerfs/luci-fan were never enabled). Restore the exec bits.
+fix_extras_perms() {
+	for f in /etc/init.d/*; do [ -f "$f" ] && chmod 755 "$f" 2>/dev/null; done
+	for f in /usr/sbin/ddnstod /usr/sbin/quickstart /usr/sbin/webdav2 \
+		/usr/bin/mergerfs /usr/bin/mergerfs-fusermount /sbin/mount.mergerfs \
+		/usr/libexec/fan-control /usr/libexec/quickstart/auto_setup.sh \
+		/usr/libexec/quickstart/dhcpvalid.sh /lib/fstab.d/mergerfs.sh; do
+		[ -f "$f" ] && chmod 755 "$f" 2>/dev/null
+	done
+	[ -f /usr/sbin/ddnstod ] && ln -sf ddnstod /usr/sbin/ddnsto
+	return 0
+}
+
+start_extras_services() {
+	for s in cifs nfs ddnsto mergerfs appfilter unishare webdav2 luci-fan quickstart; do
+		[ -x /etc/init.d/$s ] && /etc/init.d/$s enable 2>/dev/null
+	done
+	for s in appfilter unishare webdav2 quickstart; do
+		[ -x /etc/init.d/$s ] && /etc/init.d/$s start 2>/dev/null
+	done
+	# if quickstart started after LuCI built its menu cache, 首页 stays cached
+	# as redirect_fallback (admin/status); drop the cache so the menu rebuilds.
+	rm -f /tmp/luci-indexcache* 2>/dev/null
+	return 0
+}
+
 # 首页/网络向导 = quickstart backend + luci-app-quickstart + istorex (from package)
 # 服务/网络存储 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle, nfs)
 install_extras() {
 	[ -f "$EXTRAS_DONE" ] && return 0
 	fetch_package || return 1
+	fix_extras_perms
 	# activate argon theme (files came from the package)
 	uci -q set luci.main.mediaurlbase='/luci-static/argon'
 	uci -q commit luci
@@ -259,25 +289,12 @@ install_extras() {
 	apk add kmod-ipt-conntrack >/dev/null 2>&1
 	# bundled apks (oaf / appfilter) from the package
 	[ -f /usr/share/jdcloud-v3/apks/kmod-oaf.apk ] && apk add --allow-untrusted /usr/share/jdcloud-v3/apks/kmod-oaf.apk /usr/share/jdcloud-v3/apks/appfilter.apk >/dev/null 2>&1
-	/etc/init.d/cifs enable 2>/dev/null
-	/etc/init.d/nfs enable 2>/dev/null
-	[ -x /usr/sbin/ddnstod ] && ln -sf ddnstod /usr/sbin/ddnsto
-	/etc/init.d/ddnsto enable 2>/dev/null
-	/etc/init.d/mergerfs enable 2>/dev/null
-	/etc/init.d/appfilter enable 2>/dev/null
-	/etc/init.d/appfilter start 2>/dev/null
 	modprobe oaf 2>/dev/null
-	/etc/init.d/unishare enable 2>/dev/null
-	/etc/init.d/unishare start 2>/dev/null
-	/etc/init.d/webdav2 enable 2>/dev/null
-	/etc/init.d/webdav2 start 2>/dev/null
-	/etc/init.d/luci-fan enable 2>/dev/null
 	uci -q set unishare.@global[0].enabled=1
 	uci -q set webdav2.@global[0].enabled=1
 	uci -q commit unishare
 	uci -q commit webdav2
-	/etc/init.d/quickstart enable 2>/dev/null
-	/etc/init.d/quickstart start 2>/dev/null
+	start_extras_services
 	touch "$EXTRAS_DONE"
 	$LOG "extras installed (package + feed apps)"
 	return 0
@@ -328,6 +345,10 @@ loop() {
 		# iStore 相关: 等网络正常后再下载安装到 TF 卡 overlay
 		if online; then
 			use_fast_apk_mirror
+			# v3.20: repair extras exec bits + restart their services every boot
+			# (also fixes devices provisioned with v3.19 or earlier)
+			fix_extras_perms
+			start_extras_services
 			install_istore && install_extras && install_docker && exit 0
 		fi
 		sleep 30
