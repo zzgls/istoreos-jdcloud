@@ -365,12 +365,48 @@ use_fast_apk_mirror() {
 		/etc/apk/repositories.d/distfeeds.list 2>/dev/null
 }
 
+# v3.24: 首次 provision 的 apk 重负载阶段偶发挂死/重启后, kmod 可能被写坏
+# (0 字节) -> kmodloader 加载失败, wifi 全无, autoprov 一直等不到 online。
+# 这里在检测不到无线接口时, 手动按依赖顺序 insmod 把 wifi 拉起来。
+ensure_wifi_modules() {
+	iw dev 2>/dev/null | grep -q Interface && return 0
+	for m in compat cfg80211 mac80211 mt76 mt76-connac-lib hwmon mt7915e; do
+		[ -f /lib/modules/6.12.94/$m.ko ] && insmod /lib/modules/6.12.94/$m.ko 2>/dev/null
+	done
+	[ -x /usr/sbin/wifi ] && wifi up >/dev/null 2>&1
+	return 0
+}
+
+# v3.24: 给重负载的 provisioning 阶段留内存余量: 在 eMMC extroot 上建 512M swap
+ensure_swap() {
+	[ -f /overlay/swapfile ] || {
+		dd if=/dev/zero of=/overlay/swapfile bs=1M count=512 2>/dev/null
+		chmod 600 /overlay/swapfile
+		mkswap /overlay/swapfile >/dev/null 2>&1
+	}
+	grep -q '/overlay/swapfile' /proc/swaps || swapon /overlay/swapfile 2>/dev/null
+	return 0
+}
+
+# v3.24: syslog 落到 extroot, 万一再次挂死/重启能留下崩溃前的日志
+enable_persistent_log() {
+	[ "$(uci -q get system.@system[0].log_file)" = '/overlay/log/messages' ] && return 0
+	mkdir -p /overlay/log
+	uci -q set system.@system[0].log_file='/overlay/log/messages'
+	uci -q commit system
+	/etc/init.d/log restart 2>/dev/null
+	return 0
+}
+
 loop() {
 	while :; do
 		# v3.15: 挂载硬盘(extroot)是固件自带功能, 不依赖网络 —— 开机即自动挂载
 		if ! on_disk; then
 			prepare_extroot && exit 0
 		fi
+		ensure_swap
+		ensure_wifi_modules
+		enable_persistent_log
 		# iStore 相关: 等网络正常后再下载安装到 TF 卡 overlay
 		if online; then
 			use_fast_apk_mirror
