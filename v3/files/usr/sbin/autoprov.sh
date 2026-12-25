@@ -334,7 +334,7 @@ install_extras() {
 install_docker() {
 	[ -f "$DOCKER_DONE" ] && return 0
 	fetch_package || return 1
-	apk add libseccomp >/dev/null 2>&1
+	apk add libseccomp kmod-veth >/dev/null 2>&1
 	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/tini.apk /usr/share/jdcloud-v3/docker-apks/runc.apk /usr/share/jdcloud-v3/docker-apks/containerd.apk /usr/share/jdcloud-v3/docker-apks/docker.apk >/dev/null 2>&1
 	apk add --allow-untrusted /usr/share/jdcloud-v3/docker-apks/dockerd-27.3.1-r2.apk >/dev/null 2>&1
 	chmod 755 /usr/bin/dockerd /usr/bin/docker-proxy 2>/dev/null
@@ -419,6 +419,12 @@ loop() {
 		ensure_swap
 		ensure_wifi_modules
 		disable_nfs_kmods
+		# v3.26: a crash during apk can leave 0-byte /etc/modules.d entries;
+		# kmodloader aborts on the first failure -> batman-adv (bat0/mesh) never loads.
+		for f in /etc/modules.d/*; do
+			[ -f "$f" ] && [ ! -s "$f" ] && mv "$f" /etc/modules.d-off/ 2>/dev/null
+		done
+		lsmod | grep -q '^batman_adv' || modprobe batman-adv 2>/dev/null
 		enable_persistent_log
 		# iStore 相关: 等网络正常后再下载安装到 TF 卡 overlay
 		if online; then
