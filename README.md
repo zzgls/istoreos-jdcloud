@@ -47,7 +47,7 @@
 ### 校验值（SHA256）
 
 ```
-固件 sysupgrade.bin : 950e9456566e246cb4662c66bb4ebe749cc4b7933d7517625438ee875b260e58
+固件 sysupgrade.bin : 19e888472ad8a4ad09940fc5a0e3dad8334a479ffa413d06d0aa647dcf5b449a
 istore-extras.tar.gz: 741651f838567d2d039af3fda6eaa6e93b85c407ed9bacf0097ec100b8b5ce1f
 ```
 
@@ -78,6 +78,8 @@ RE-CP-02 原厂转 OpenWrt 通常需借助 u-boot/tftp 恢复模式或串口，�
 3. 联网后自动下载 iStore 扩展包到 TF 卡并安装。
 
 ## 版本更新（近期）
+
+- **v3.22**：修复 quickstart 首页一直转圈不显示数据 —— `istore_backend.lua` 还连旧的 TCP 3038，而 quickstart 0.18 的 HTTP API 在 unix socket `/var/run/quickstart/http.sock`（已改为连 socket）；补装 `bash`（设备列表/磁盘状态需要）和 `ip-tiny`（端口列表需要 `ip -json`，并修正 `/sbin/ip` 链接）。
 
 - **v3.21**：修复扩展包解包后文件权限（tar 内文件为 0666，二进制 / init 脚本缺执行位）导致 **quickstart 首页跳转到「状态」**、ddnsto / webdav2 / unishare / nfs / cifs / mergerfs / luci-fan 等无法启用的问题；不再启用独立的 webdav2（与 unishare 自带的 WebDAV 端口冲突）；**指示灯改为按默认路由判断**，wwan 上网时显示绿灯。
 - **v3.19**：dockerd 的 init 脚本补执行位，docker 自动启动。
