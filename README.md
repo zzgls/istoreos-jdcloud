@@ -12,11 +12,36 @@
 | 指示灯状态机 | `/usr/sbin/ledstate.sh`，红/蓝/绿三色诊断；按**默认路由**判断上行（有线 wan 与 wwan WiFi STA 都适用） |
 | WiFi 热点 | `TianYiWiFi`，2.4G + 5G 双频，**开放无密码** |
 | 无线 Mesh 组网 | `TianYiMesh`（802.11s / SAE），同固件设备自动互连；支持有线回程 |
-| wwan STA 上网口 | 连接上游 WiFi（默认 `ziroom501`）获取外网 |
+| 上游 WiFi（STA）| **不预置**：自行在「网络 → 无线」扫描并加入你的 WiFi（见下文） |
 | 自动挂载硬盘 | 开机自动把 TF/eMMC 的 ext4 分区挂为 `/overlay`（extroot），**不依赖网络** |
-| 防火墙 | wan zone 已包含 wwan，STA 上网可正常 NAT |
+| 防火墙 | wan zone 已预留 `wwan` 网络名，配好 STA 后可直接 NAT 上网 |
 
 > 以上全部在固件镜像里，**首次启动即生效**，断网也能用。
+
+### 配置上游 WiFi（联网上网口）
+
+固件**不预置**任何上游 WiFi 的 SSID/密码。刷完后请自行配置：
+
+- **Web**：网络 → 无线 → 在 2.4G（radio0）点「扫描」→ 选你的 WiFi 输入密码 →
+  「网络」选 `wan`（或新建网络如 `wwan`，并确认它在 wan 防火墙区）→ 保存并应用。
+- **命令行**：
+
+```sh
+uci set wireless.wwan=wifi-iface
+uci set wireless.wwan.device='radio0'
+uci set wireless.wwan.network='wwan'
+uci set wireless.wwan.mode='sta'
+uci set wireless.wwan.ssid='你的WiFi'
+uci set wireless.wwan.encryption='psk2'
+uci set wireless.wwan.key='你的密码'
+uci commit wireless
+uci set network.wwan=interface
+uci set network.wwan.proto='dhcp'
+uci commit network
+wifi reload
+```
+
+`wwan` 已在防火墙 wan 区里，配好后可直接上网。有线 WAN 则把网线插到 wan 口即可（`wan` 接口默认 DHCP）。
 
 ## 二、联网后自动下载到 TF 卡（/overlay）的内容
 
@@ -25,7 +50,7 @@
 - **iStore 应用商店**（luci-app-store）
 - **argon 主题**
 - **quickstart / istorex**（首页向导、网络向导）
-- 服务/存储：samba4、ttyd、ddns、upnp、wol、hd-idle、nfs、diskman、cifs
+- 服务/存储：samba4、ttyd、ddns、upnp、wol、hd-idle、diskman、cifs（**nfs 已移除**：上游 kernel bug #25747，加载 sunrpc 会崩）
 - **oaf / appfilter**（应用过滤）
 - unishare（文件共享，自带 Samba + WebDAV）、luci-fan
 - **docker 全家桶**：dockerd / containerd / runc / tini / docker CLI + dockergo 管理界面
@@ -47,7 +72,7 @@
 ### 校验值（SHA256）
 
 ```
-固件 sysupgrade.bin : 19e888472ad8a4ad09940fc5a0e3dad8334a479ffa413d06d0aa647dcf5b449a
+固件 sysupgrade.bin : fe95ecd28baf8f848ddd4b9c1659c83b6a48bb1745f96b96db31c61a28af94b6
 istore-extras.tar.gz: 741651f838567d2d039af3fda6eaa6e93b85c407ed9bacf0097ec100b8b5ce1f
 ```
 
@@ -79,6 +104,9 @@ RE-CP-02 原厂转 OpenWrt 通常需借助 u-boot/tftp 恢复模式或串口，�
 
 ## 版本更新（近期）
 
+- **v3.25**：**修复 provisioning 阶段偶发整机卡死**。根因是 OpenWrt 上游 bug [openwrt/openwrt#25747](https://github.com/openwrt/openwrt/issues/25747)（ramips/mt7621 MIPS 模块加载器 PLT 超出 256MiB 跳转窗口）→ 加载 sunrpc.ko 时内核 paging fault → RCU stall。workaround：不再安装 NFS 服务端（nfs-kernel-server/nfs-utils），并把 nfs 的 modules.d 条目移到 `/etc/modules.d-off/`，不再自动加载 sunrpc。
+- **v3.24**：针对首次 provision 重负载阶段偶发挂死/重启的加固：开机自动在 extroot 建 512M swap；检测不到无线接口时按依赖顺序 insmod 自动恢复 WiFi；syslog 落到 `/overlay/log/messages` 便于下次留证据。
+- **v3.23**：移除固件里写死的上游 WiFi（`ziroom501` 及其密码）—— 无线模板不再预置 wwan STA iface，网络模板不再预置 wwan 接口；上游 WiFi 改由用户自行在「网络 → 无线」扫描加入（见上文「配置上游 WiFi」）。
 - **v3.22**：修复 quickstart 首页一直转圈不显示数据 —— `istore_backend.lua` 还连旧的 TCP 3038，而 quickstart 0.18 的 HTTP API 在 unix socket `/var/run/quickstart/http.sock`（已改为连 socket）；补装 `bash`（设备列表/磁盘状态需要）和 `ip-tiny`（端口列表需要 `ip -json`，并修正 `/sbin/ip` 链接）。
 
 - **v3.21**：修复扩展包解包后文件权限（tar 内文件为 0666，二进制 / init 脚本缺执行位）导致 **quickstart 首页跳转到「状态」**、ddnsto / webdav2 / unishare / nfs / cifs / mergerfs / luci-fan 等无法启用的问题；不再启用独立的 webdav2（与 unishare 自带的 WebDAV 端口冲突）；**指示灯改为按默认路由判断**，wwan 上网时显示绿灯。
