@@ -277,7 +277,7 @@ start_extras_services() {
 	[ -x /usr/libexec/ip-tiny ] || { apk update >/dev/null 2>&1; apk add ip-tiny >/dev/null 2>&1; }
 	[ -x /usr/libexec/ip-tiny ] && ln -sf /usr/libexec/ip-tiny /sbin/ip 2>/dev/null
 	patch_istore_backend
-	for s in cifs nfs ddnsto mergerfs appfilter unishare luci-fan quickstart; do
+	for s in cifs ddnsto mergerfs appfilter unishare luci-fan quickstart; do
 		[ -x /etc/init.d/$s ] && /etc/init.d/$s enable 2>/dev/null
 	done
 	for s in appfilter unishare quickstart; do
@@ -300,7 +300,7 @@ start_extras_services() {
 }
 
 # 首页/网络向导 = quickstart backend + luci-app-quickstart + istorex (from package)
-# 服务/网络存储 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle, nfs)
+# 服务/网络存储 = official-feed apps (samba4, ttyd, ddns, upnp, wol, hd-idle; 无 nfs, 见 disable_nfs_kmods)
 install_extras() {
 	[ -f "$EXTRAS_DONE" ] && return 0
 	fetch_package || return 1
@@ -309,13 +309,13 @@ install_extras() {
 	uci -q set luci.main.mediaurlbase='/luci-static/argon'
 	uci -q commit luci
 	# theme deps + feed apps (official feeds)
-	apk add wget-ssl jsonfilter ucode-mod-math flock coreutils coreutils-timeout luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd nfs-kernel-server nfs-utils miniupnpd-nftables bash ip-tiny >/dev/null 2>&1
+	apk add wget-ssl jsonfilter ucode-mod-math flock coreutils coreutils-timeout luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd miniupnpd-nftables bash ip-tiny >/dev/null 2>&1
 	# iStore nas_luci repo (diskman) + storage deps
 	grep -q 'repo-apk/all/nas_luci/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \
 		echo 'https://istore.istoreos.com/repo-apk/all/nas_luci/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
 	apk update >/dev/null 2>&1
 	apk add mdadm luci-app-diskman ethtool coreutils-stat smartmontools parted >/dev/null 2>&1
-	apk add kmod-fs-cifs cifsmount nfs-kernel-server-utils >/dev/null 2>&1
+	apk add kmod-fs-cifs cifsmount >/dev/null 2>&1
 	apk add libstdcpp >/dev/null 2>&1
 	apk add kmod-ipt-conntrack >/dev/null 2>&1
 	# bundled apks (oaf / appfilter) from the package
@@ -388,6 +388,18 @@ ensure_swap() {
 	return 0
 }
 
+# v3.25: OpenWrt 上游 bug (openwrt/openwrt#25747): ramips/mt7621 的 MIPS 模块
+# 加载器会选到 256MiB 跳转窗口之外的 PLT -> 加载 sunrpc (kmod-fs-nfs-common)
+# 时内核 paging fault -> RCU stall -> 整机卡死。这里不再安装 NFS 服务端包,
+# 并把遗留的 nfs modules.d 条目移出 /etc/modules.d, 避免自动加载 sunrpc。
+disable_nfs_kmods() {
+	mkdir -p /etc/modules.d-off 2>/dev/null
+	for f in 30-fs-nfs-common 40-fs-nfs 20-fs-exportfs; do
+		[ -f /etc/modules.d/$f ] && mv /etc/modules.d/$f /etc/modules.d-off/ 2>/dev/null
+	done
+	return 0
+}
+
 # v3.24: syslog 落到 extroot, 万一再次挂死/重启能留下崩溃前的日志
 enable_persistent_log() {
 	[ "$(uci -q get system.@system[0].log_file)" = '/overlay/log/messages' ] && return 0
@@ -406,6 +418,7 @@ loop() {
 		fi
 		ensure_swap
 		ensure_wifi_modules
+		disable_nfs_kmods
 		enable_persistent_log
 		# iStore 相关: 等网络正常后再下载安装到 TF 卡 overlay
 		if online; then
