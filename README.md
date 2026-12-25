@@ -9,7 +9,7 @@
 
 | 功能 | 说明 |
 |---|---|
-| 指示灯状态机 | `/usr/sbin/ledstate.sh`，红/蓝/绿三色诊断（启动/无 WAN/无 IP/网关不通/外网正常等） |
+| 指示灯状态机 | `/usr/sbin/ledstate.sh`，红/蓝/绿三色诊断；按**默认路由**判断上行（有线 wan 与 wwan WiFi STA 都适用） |
 | WiFi 热点 | `TianYiWiFi`，2.4G + 5G 双频，**开放无密码** |
 | 无线 Mesh 组网 | `TianYiMesh`（802.11s / SAE），同固件设备自动互连；支持有线回程 |
 | wwan STA 上网口 | 连接上游 WiFi（默认 `ziroom501`）获取外网 |
@@ -27,7 +27,7 @@
 - **quickstart / istorex**（首页向导、网络向导）
 - 服务/存储：samba4、ttyd、ddns、upnp、wol、hd-idle、nfs、diskman、cifs
 - **oaf / appfilter**（应用过滤）
-- unishare、webdav2、luci-fan
+- unishare（文件共享，自带 Samba + WebDAV）、luci-fan
 - **docker 全家桶**：dockerd / containerd / runc / tini / docker CLI + dockergo 管理界面
 
 这些**不烧入固件**，只在联网后下载，保持固件精简、TF 卡可拔插重置。
@@ -47,7 +47,7 @@
 ### 校验值（SHA256）
 
 ```
-固件 sysupgrade.bin : 96c047b8233be65d9e2d1752dc3cb5c4c4d29498270fbdf79b58ed8f01e08f01
+固件 sysupgrade.bin : 950e9456566e246cb4662c66bb4ebe749cc4b7933d7517625438ee875b260e58
 istore-extras.tar.gz: 741651f838567d2d039af3fda6eaa6e93b85c407ed9bacf0097ec100b8b5ce1f
 ```
 
@@ -76,6 +76,12 @@ RE-CP-02 原厂转 OpenWrt 通常需借助 u-boot/tftp 恢复模式或串口，�
 1. 首次启动自动应用内置网络/无线/防火墙配置；
 2. 检测到 TF/eMMC 硬盘后自动挂载为 `/overlay` 并重启一次；
 3. 联网后自动下载 iStore 扩展包到 TF 卡并安装。
+
+## 版本更新（近期）
+
+- **v3.21**：修复扩展包解包后文件权限（tar 内文件为 0666，二进制 / init 脚本缺执行位）导致 **quickstart 首页跳转到「状态」**、ddnsto / webdav2 / unishare / nfs / cifs / mergerfs / luci-fan 等无法启用的问题；不再启用独立的 webdav2（与 unishare 自带的 WebDAV 端口冲突）；**指示灯改为按默认路由判断**，wwan 上网时显示绿灯。
+- **v3.19**：dockerd 的 init 脚本补执行位，docker 自动启动。
+- **v3.18**：扩展包优先 GitHub，30 秒内未下完自动回退 Gitee 分片。
 
 ## 五、自行编译
 
