@@ -50,7 +50,3 @@ config interface 'batlan3'
 	option proto 'batadv_hardif'
 	option device 'lan3'
 	option master 'bat0'
-
-# v3.15: STA wwan 接口（配无线 STA 上网）
-config interface 'wwan'
-	option proto 'dhcp'
