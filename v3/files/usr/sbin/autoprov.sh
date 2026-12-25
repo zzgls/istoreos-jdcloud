@@ -255,7 +255,28 @@ fix_extras_perms() {
 	return 0
 }
 
+# v3.22: quickstart 0.18 exposes its HTTP API on the unix socket
+# /var/run/quickstart/http.sock (no TCP 3038 anymore), but istore_backend.lua
+# still dials 127.0.0.1:3038 -> every /cgi-bin/luci/istore/* call returned
+# HTTP 500, so the quickstart home page stayed on spinners. Point it at the
+# unix socket instead.
+patch_istore_backend() {
+	f=/usr/lib/lua/luci/controller/istore_backend.lua
+	[ -f "$f" ] || return 0
+	grep -q 'quickstart/http.sock' "$f" && return 0
+	sed -i 's#local sock = nixio.connect("127.0.0.1", ISTOREOS_PORT)#local sock = nixio.socket("unix", "stream")\n  if sock then sock:connect("/var/run/quickstart/http.sock") end#' "$f"
+	rm -f /tmp/luci-indexcache* 2>/dev/null
+	return 0
+}
+
 start_extras_services() {
+	# v3.22: quickstart home API needs bash (device list / disk status) and the
+	# iproute2 `ip -json` (port list; busybox ip lacks -json). ip-tiny installs
+	# /usr/libexec/ip-tiny, point /sbin/ip at it.
+	[ -x /bin/bash ] || { apk update >/dev/null 2>&1; apk add bash >/dev/null 2>&1; }
+	[ -x /usr/libexec/ip-tiny ] || { apk update >/dev/null 2>&1; apk add ip-tiny >/dev/null 2>&1; }
+	[ -x /usr/libexec/ip-tiny ] && ln -sf /usr/libexec/ip-tiny /sbin/ip 2>/dev/null
+	patch_istore_backend
 	for s in cifs nfs ddnsto mergerfs appfilter unishare luci-fan quickstart; do
 		[ -x /etc/init.d/$s ] && /etc/init.d/$s enable 2>/dev/null
 	done
@@ -288,7 +309,7 @@ install_extras() {
 	uci -q set luci.main.mediaurlbase='/luci-static/argon'
 	uci -q commit luci
 	# theme deps + feed apps (official feeds)
-	apk add wget-ssl jsonfilter ucode-mod-math flock coreutils coreutils-timeout luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd nfs-kernel-server nfs-utils miniupnpd-nftables >/dev/null 2>&1
+	apk add wget-ssl jsonfilter ucode-mod-math flock coreutils coreutils-timeout luci-app-samba4 luci-i18n-samba4-zh-cn samba4-server luci-app-ttyd luci-i18n-ttyd-zh-cn luci-app-ddns luci-i18n-ddns-zh-cn luci-app-upnp luci-i18n-upnp-zh-cn luci-app-wol luci-i18n-wol-zh-cn luci-app-hd-idle luci-i18n-hd-idle-zh-cn hd-idle ttyd nfs-kernel-server nfs-utils miniupnpd-nftables bash ip-tiny >/dev/null 2>&1
 	# iStore nas_luci repo (diskman) + storage deps
 	grep -q 'repo-apk/all/nas_luci/packages.adb' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \
 		echo 'https://istore.istoreos.com/repo-apk/all/nas_luci/packages.adb' >> /etc/apk/repositories.d/customfeeds.list
