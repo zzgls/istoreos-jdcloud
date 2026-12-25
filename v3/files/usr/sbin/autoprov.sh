@@ -256,12 +256,22 @@ fix_extras_perms() {
 }
 
 start_extras_services() {
-	for s in cifs nfs ddnsto mergerfs appfilter unishare webdav2 luci-fan quickstart; do
+	for s in cifs nfs ddnsto mergerfs appfilter unishare luci-fan quickstart; do
 		[ -x /etc/init.d/$s ] && /etc/init.d/$s enable 2>/dev/null
 	done
-	for s in appfilter unishare webdav2 quickstart; do
+	for s in appfilter unishare quickstart; do
 		[ -x /etc/init.d/$s ] && /etc/init.d/$s start 2>/dev/null
 	done
+	# standalone webdav2 has no UI and binds :8888 like unishare's own webdav2
+	# daemon -> crash loop. unishare provides WebDAV, so keep this one disabled.
+	[ -x /etc/init.d/webdav2 ] && {
+		/etc/init.d/webdav2 stop 2>/dev/null
+		/etc/init.d/webdav2 disable 2>/dev/null
+	}
+	if [ "$(uci -q get webdav2.@global[0].enabled 2>/dev/null)" = "1" ]; then
+		uci -q set webdav2.@global[0].enabled='0'
+		uci -q commit webdav2
+	fi
 	# if quickstart started after LuCI built its menu cache, 首页 stays cached
 	# as redirect_fallback (admin/status); drop the cache so the menu rebuilds.
 	rm -f /tmp/luci-indexcache* 2>/dev/null
@@ -291,9 +301,7 @@ install_extras() {
 	[ -f /usr/share/jdcloud-v3/apks/kmod-oaf.apk ] && apk add --allow-untrusted /usr/share/jdcloud-v3/apks/kmod-oaf.apk /usr/share/jdcloud-v3/apks/appfilter.apk >/dev/null 2>&1
 	modprobe oaf 2>/dev/null
 	uci -q set unishare.@global[0].enabled=1
-	uci -q set webdav2.@global[0].enabled=1
 	uci -q commit unishare
-	uci -q commit webdav2
 	start_extras_services
 	touch "$EXTRAS_DONE"
 	$LOG "extras installed (package + feed apps)"
