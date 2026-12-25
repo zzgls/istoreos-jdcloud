@@ -59,25 +59,28 @@ paint() {
 	esac
 }
 
-# 从近到远逐级分类: 网线 -> IP/拨号 -> 网关 -> 外网 -> DNS
+# v3.20: 上行可能是 wan 网线，也可能是 wwan (WiFi STA)。按“当前默认路由”判断，
+# 不再只看 wan 口载波（wwan 上网时 wan 载波=0，会被误判成 nolink=蓝常亮）。
+# 从近到远逐级分类: 链路 -> IP/拨号 -> 网关 -> 外网 -> DNS
 classify() {
-	if [ "$(cat /sys/class/net/wan/carrier 2>/dev/null)" != "1" ]; then
-		echo nolink; return
+	def=$(ip route 2>/dev/null | awk '$1 == "default" { print; exit }')
+	if [ -n "$def" ]; then
+		gw=$(echo "$def" | awk '{ print $3 }')
+		[ -n "$gw" ] || { echo noip; return; }
+		ping -c 1 -W 2 -q "$gw" >/dev/null 2>&1 || { echo nogw; return; }
+		ping -c 1 -W 2 -q "$TARGET" >/dev/null 2>&1 || { echo noinet; return; }
+		nslookup www.baidu.com 127.0.0.1 >/dev/null 2>&1 || { echo noinet; return; }
+		echo ok
+		return
 	fi
 
-	st=$(ubus call network.interface.wan status 2>/dev/null)
-	if ! echo "$st" | grep -q '"ipv4-address"'; then
-		echo noip; return
-	fi
-
-	gw=$(ip route 2>/dev/null | awk '$1 == "default" { print $3; exit }')
-	[ -n "$gw" ] || { echo noip; return; }
-
-	ping -c 1 -W 2 -q "$gw" >/dev/null 2>&1 || { echo nogw; return; }
-	ping -c 1 -W 2 -q "$TARGET" >/dev/null 2>&1 || { echo noinet; return; }
-	nslookup www.baidu.com 127.0.0.1 >/dev/null 2>&1 || { echo noinet; return; }
-
-	echo ok
+	# 没有默认路由: 有链路但没拿到 IP/没拨上号 -> noip; 完全没有链路 -> nolink
+	link=0
+	[ "$(cat /sys/class/net/wan/carrier 2>/dev/null)" = "1" ] && link=1
+	for i in $(iw dev 2>/dev/null | awk '$1 == "Interface" { print $2 }'); do
+		iw dev "$i" link 2>/dev/null | grep -q 'Connected to' && { link=1; break; }
+	done
+	if [ "$link" = "1" ]; then echo noip; else echo nolink; fi
 }
 
 run() {
