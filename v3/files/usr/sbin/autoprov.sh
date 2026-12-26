@@ -64,9 +64,41 @@ prepare_extroot() {
 	return 0
 }
 
+# v3.27: iStore 官方 repo 没有 mipsel_24kc 的架构 feed
+#   https://istore.istoreos.com/repo-apk/mipsel_24kc/isfeeds.conf -> 404
+# 所以 iStore 商店的“安装”按钮（is-opkg install app-meta-xxx -> update() 拉
+# ${ARCH}/isfeeds.conf）会失败。这里用 OpenWrt 官方 mipsel_24kc 源（TUNA）
+# 生成一份本地 arch feed 配置，并给 is-opkg 打上“拉不到就回退本地”的补丁。
+fix_istore_arch() {
+	[ -x /bin/is-opkg ] || return 0
+	mkdir -p /etc/jdcloud-v3/istore-arch
+	[ -s /etc/jdcloud-v3/istore-arch/isfeeds.mipsel_24kc ] || \
+		sed 's#^#repository #' /etc/apk/repositories.d/distfeeds.list > /etc/jdcloud-v3/istore-arch/isfeeds.mipsel_24kc
+	[ -s /etc/jdcloud-v3/istore-arch/archlist.mipsel_24kc ] || \
+		echo mipsel_24kc > /etc/jdcloud-v3/istore-arch/archlist.mipsel_24kc
+	grep -q 'istore-arch' /bin/is-opkg 2>/dev/null && return 0
+	awk '
+/\$\{ARCH\}\/isfeeds\.conf/ {
+  print "          { fcurl --no-progress-meter -o ${IS_ROOT}/var/tmp/arch.conf \"${FEEDS_SERVER}/${ARCH}/isfeeds.conf\" || cp /etc/jdcloud-v3/istore-arch/isfeeds.${ARCH} ${IS_ROOT}/var/tmp/arch.conf; } && \\"
+  next
+}
+/\$\{ARCH\}\/archlist\.conf/ {
+  print "          { fcurl --no-progress-meter -o ${IS_ROOT}/etc/arch \"${FEEDS_SERVER}/${ARCH}/archlist.conf\" || cp /etc/jdcloud-v3/istore-arch/archlist.${ARCH} ${IS_ROOT}/etc/arch; } || \\"
+  next
+}
+{ print }
+' /bin/is-opkg > /tmp/is-opkg.new 2>/dev/null || return 0
+	[ -s /tmp/is-opkg.new ] && chmod 755 /tmp/is-opkg.new && mv /tmp/is-opkg.new /bin/is-opkg
+	return 0
+}
+
 install_istore() {
-	[ -f "$DONE" ] && return 0
+	if [ -f "$DONE" ]; then
+		fix_istore_arch
+		return 0
+	fi
 	if apk info -e luci-app-store >/dev/null 2>&1; then
+		fix_istore_arch
 		touch "$DONE"
 		return 0
 	fi
@@ -80,6 +112,7 @@ install_istore() {
 	apk update >/dev/null 2>&1
 	apk add luci-app-store luci-lib-taskd luci-lib-xterm taskd >/dev/null 2>&1
 	if apk info -e luci-app-store >/dev/null 2>&1; then
+		fix_istore_arch
 		touch "$DONE"
 		$LOG "iStore installed (apk)"
 		return 0
@@ -346,6 +379,11 @@ install_docker() {
 	patch_dockergo_catalog
 	uci -q set dockerd.globals.data_root='/overlay/docker-root'
 	uci -q set dockerd.globals.iptables='0'
+	# v3.27: Docker Hub 直连不通 -> 走国内 registry mirrors（mipsle 镜像依然很少，但至少能拉）
+	uci -q del_list dockerd.globals.registry_mirrors='https://docker.1ms.run' 2>/dev/null
+	uci -q del_list dockerd.globals.registry_mirrors='https://docker.m.daocloud.io' 2>/dev/null
+	uci -q add_list dockerd.globals.registry_mirrors='https://docker.1ms.run'
+	uci -q add_list dockerd.globals.registry_mirrors='https://docker.m.daocloud.io'
 	uci -q commit dockerd
 	mkdir -p /overlay/docker-root
 	# the dockerd apk ships its init script without the exec bit; ensure it runs
